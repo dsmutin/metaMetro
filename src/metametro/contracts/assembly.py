@@ -457,6 +457,8 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
         raise ContractError([f"GFA is missing or empty: {path}"])
     sequences: dict[str, str] = {}
     order: list[str] = []
+    coverages: dict[str, str] = {}
+    coverage_units: set[str] = set()
     links: list[tuple[str, str, str, str]] = []
     for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw.strip()
@@ -475,6 +477,31 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
                 raise ContractError([f"malformed GFA sequence: {node_id}"])
             if node_id in sequences:
                 raise ContractError([f"duplicate GFA segment: {node_id}"])
+            dp_val: str | None = None
+            kc_val: str | None = None
+            for tag in fields[3:]:
+                parts = tag.split(":", 2)
+                if len(parts) != 3:
+                    continue
+                tname, ttype, tval = parts
+                if tname == "dp" and ttype in {"f", "i"}:
+                    try:
+                        float(tval)
+                    except ValueError as exc:
+                        raise ContractError([f"malformed GFA dp tag on line {line_number}: {tag}"]) from exc
+                    dp_val = tval
+                elif tname == "KC" and ttype in {"i", "f"}:
+                    try:
+                        float(tval)
+                    except ValueError as exc:
+                        raise ContractError([f"malformed GFA KC tag on line {line_number}: {tag}"]) from exc
+                    kc_val = tval
+            if dp_val is not None:
+                coverages[node_id] = dp_val
+                coverage_units.add("depth")
+            elif kc_val is not None:
+                coverages[node_id] = kc_val
+                coverage_units.add("kmer_count")
             sequences[node_id] = sequence
             order.append(node_id)
             continue
@@ -496,6 +523,16 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
     missing = sorted({node for link in links for node in link[:2]} - set(sequences))
     if missing:
         raise ContractError([f"GFA link names a missing segment: {node}" for node in missing])
+    node_features: dict[str, str] = {"coverage": "float"} if coverages else {}
+    source_meta: dict[str, object] = {"format": "gfa", "graph_type": graph_type}
+    if coverage_units:
+        source_meta["coverage_unit"] = next(iter(coverage_units)) if len(coverage_units) == 1 else "mixed"
+    node_header = ["node_id", "coverage"] if coverages else ["node_id"]
+    nodes = (
+        [{"node_id": node_id, "coverage": coverages.get(node_id, "")} for node_id in order]
+        if coverages
+        else [{"node_id": node_id} for node_id in order]
+    )
     return CfaGraph(
         metadata={
             "schema_version": "1.0",
@@ -503,11 +540,11 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
             "graph_type": graph_type,
             "contract": "metagenome_to_graph",
             "contract_version": "1.0",
-            "features": {"node": {}, "edge": {"orientation": "orientation", "overlap": "int"}},
-            "source": {"format": "gfa", "graph_type": graph_type},
+            "features": {"node": node_features, "edge": {"orientation": "orientation", "overlap": "int"}},
+            "source": source_meta,
         },
         sequences=sequences,
-        nodes=[{"node_id": node_id} for node_id in order],
+        nodes=nodes,
         edges=[
             {
                 "edge_id": f"e{index:06d}",
@@ -518,7 +555,7 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
             }
             for index, (source, target, orientation, overlap) in enumerate(links, start=1)
         ],
-        node_header=["node_id"],
+        node_header=node_header,
         edge_header=["edge_id", "source", "target", "orientation", "overlap"],
     )
 

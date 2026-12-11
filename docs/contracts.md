@@ -81,6 +81,7 @@ Other registered colourings write other namespaces and are not a breaking change
 | `kaiju` | `kaiju` | Contig taxids from Kaiju. |
 | `decaying` | `decaying` | Neighbour leakage of one allowed source layer (decay 0.5, 4 iterations): the first of `sample`, `kraken2`, `kaiju`, `composition` on the graph, or every non-gold namespace when none of those is there (`decay_sources`). `taxon`, `decaying`, and `accession` are never read; `colour_decaying(source="taxon")` raises `ContractError`. A colour is kept when its mass is at least the threshold 0.5 (`decay_threshold` in `BuildContext`); otherwise the largest mass is kept when it is positive. |
 | `read_accession` | `accession` | Read-id accession prefix. Explicit only. |
+| `coverage` | `coverage` | Quantile bins of numeric node `coverage` (from FASTG or GFA `dp`/`KC` tags; `colour_by_coverage`). Explicit only (`--colouring coverage`). |
 
 ### Colouring policies (split and merge)
 

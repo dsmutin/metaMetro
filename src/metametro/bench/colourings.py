@@ -85,6 +85,7 @@ NAMESPACES = {
     "kaiju": "kaiju",
     "decaying": "decaying",
     "read_accession": "accession",
+    "coverage": "coverage",
 }
 
 
@@ -300,6 +301,18 @@ def _accession(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
     )
 
 
+def _coverage_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    from metametro.contracts.coverage import has_node_coverage
+
+    return has_node_coverage(graph)
+
+
+def _coverage(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.coverage import colour_by_coverage
+
+    return colour_by_coverage(graph, operation=_operation(graph))
+
+
 def _install_builtins() -> None:
     if "as_built" not in _REGISTRY:
         register("as_built", _as_built, namespace=None)
@@ -319,6 +332,8 @@ def _install_builtins() -> None:
             auto=False,
             namespace="accession",
         )
+    if "coverage" not in _REGISTRY:
+        register("coverage", _coverage, available=_coverage_available, auto=False, namespace="coverage")
     if "decaying" not in _REGISTRY:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
 

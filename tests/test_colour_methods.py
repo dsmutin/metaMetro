@@ -243,3 +243,73 @@ def test_composition_kmeans_unitig_shorter_than_k() -> None:
     # Determinism check
     coloured2 = chosen[0].apply(graph, ctx)
     assert coloured2.nodes == coloured.nodes and coloured2.colors == coloured.colors
+
+
+def test_gfa_to_cfa_reads_dp_and_kc_coverage_tags(tmp_path: Path) -> None:
+    """``gfa_to_cfa`` reads ``dp`` (depth) and ``KC`` (kmer_count) tags without altering tagless GFAs."""
+    from metametro.contracts.assembly import gfa_to_cfa
+
+    gfa_dp = tmp_path / "dp.gfa"
+    gfa_dp.write_text("H\tVN:Z:1.0\nS\ts1\tACGTACGT\tdp:f:12.5\nS\ts2\tTGCATGCA\tdp:f:30.0\nL\ts1\t+\ts2\t+\t0M\n", encoding="utf-8")
+    cfa_dp = gfa_to_cfa(gfa_dp, graph_id="dp")
+    assert "coverage" in cfa_dp.node_header
+    assert cfa_dp.metadata["source"]["coverage_unit"] == "depth"
+    assert [row["coverage"] for row in cfa_dp.nodes] == ["12.5", "30.0"]
+
+    gfa_kc = tmp_path / "kc.gfa"
+    gfa_kc.write_text("H\tVN:Z:1.0\nS\ts1\tACGTACGT\tKC:i:400\nS\ts2\tTGCATGCA\tKC:i:900\n", encoding="utf-8")
+    cfa_kc = gfa_to_cfa(gfa_kc, graph_id="kc")
+    assert cfa_kc.metadata["source"]["coverage_unit"] == "kmer_count"
+    assert [row["coverage"] for row in cfa_kc.nodes] == ["400", "900"]
+
+    gfa_plain = tmp_path / "plain.gfa"
+    gfa_plain.write_text("H\tVN:Z:1.0\nS\ts1\tACGTACGT\n", encoding="utf-8")
+    cfa_plain = gfa_to_cfa(gfa_plain, graph_id="plain")
+    assert cfa_plain.node_header == ["node_id"]
+    assert "coverage_unit" not in cfa_plain.metadata["source"]
+
+
+def test_colour_by_coverage_bins_and_preserves_topology() -> None:
+    """``colour_by_coverage`` bins numeric coverage deterministically without changing ids or topology."""
+    from metametro.bench.colourings import BuildContext, applicable
+    from metametro.contracts.coverage import colour_by_coverage
+    from metametro.formats.cfa.model import CfaGraph
+
+    graph = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "cov", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
+        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "GGGG", "n4": "TTTT"},
+        nodes=[
+            {"node_id": "n1", "coverage": "2.0"},
+            {"node_id": "n2", "coverage": "10.0"},
+            {"node_id": "n3", "coverage": "50.0"},
+            {"node_id": "n4", "coverage": "200.0"},
+        ],
+        edges=[
+            {"edge_id": "e1", "source": "n1", "target": "n2"},
+            {"edge_id": "e2", "source": "n2", "target": "n3"},
+            {"edge_id": "e3", "source": "n3", "target": "n4"},
+        ],
+        node_header=["node_id", "coverage"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    coloured = colour_by_coverage(graph, n_bins=4, operation="replace")
+    assert [row["node_id"] for row in coloured.nodes] == ["n1", "n2", "n3", "n4"]
+    assert [row["edge_id"] for row in coloured.edges] == ["e1", "e2", "e3"]
+    assert coloured.sequences == graph.sequences
+    cov_colors = [row for row in (coloured.colors or []) if row["namespace"] == "coverage"]
+    assert len(cov_colors) == 4
+    # Registered in bench colourings as explicit colouring
+    ctx = BuildContext(selected=("coverage",))
+    chosen = applicable(graph, ctx)
+    assert [c.name for c in chosen] == ["coverage"]
+    via_reg = chosen[0].apply(graph, ctx)
+    assert via_reg.nodes == coloured.nodes and via_reg.colors == coloured.colors
+
+
+def test_benchbuild_lists_coverage_colouring(capsys: pytest.CaptureFixture[str]) -> None:
+    """``metametro benchbuild --list-colourings`` lists ``coverage`` as explicit."""
+    from metametro.bench.cli import main as benchbuild_main
+
+    assert benchbuild_main(["--list-colourings"]) == 0
+    out = capsys.readouterr().out
+    assert "coverage\tcoverage\texplicit" in out
