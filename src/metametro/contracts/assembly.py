@@ -6,6 +6,7 @@ are the external baselines; their command lines live in ``external.py``.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -484,18 +485,17 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
                 if len(parts) != 3:
                     continue
                 tname, ttype, tval = parts
-                if tname == "dp" and ttype in {"f", "i"}:
+                if tname in {"dp", "KC"} and ttype in {"i", "f"}:
                     try:
-                        float(tval)
+                        parsed_num = int(tval) if ttype == "i" else float(tval)
                     except ValueError as exc:
-                        raise ContractError([f"malformed GFA dp tag on line {line_number}: {tag}"]) from exc
-                    dp_val = tval
-                elif tname == "KC" and ttype in {"i", "f"}:
-                    try:
-                        float(tval)
-                    except ValueError as exc:
-                        raise ContractError([f"malformed GFA KC tag on line {line_number}: {tag}"]) from exc
-                    kc_val = tval
+                        raise ContractError([f"malformed GFA {tname} tag on line {line_number}: {tag}"]) from exc
+                    if not math.isfinite(parsed_num) or parsed_num < 0:
+                        raise ContractError([f"GFA {tname} tag must be finite and >= 0 on line {line_number}: {tag}"])
+                    if tname == "dp":
+                        dp_val = tval
+                    else:
+                        kc_val = tval
             if dp_val is not None:
                 coverages[node_id] = dp_val
                 coverage_units.add("depth")
@@ -523,13 +523,15 @@ def gfa_to_cfa(gfa_path: str | Path, *, graph_id: str, graph_type: str = "repeat
     missing = sorted({node for link in links for node in link[:2]} - set(sequences))
     if missing:
         raise ContractError([f"GFA link names a missing segment: {node}" for node in missing])
+    if len(coverage_units) > 1:
+        raise ContractError(["GFA mixes dp (depth) and KC (kmer_count) coverage tags across segments without a common unit"])
     node_features: dict[str, str] = {"coverage": "float"} if coverages else {}
     source_meta: dict[str, object] = {"format": "gfa", "graph_type": graph_type}
     if coverage_units:
-        source_meta["coverage_unit"] = next(iter(coverage_units)) if len(coverage_units) == 1 else "mixed"
+        source_meta["coverage_unit"] = next(iter(coverage_units))
     node_header = ["node_id", "coverage"] if coverages else ["node_id"]
     nodes = (
-        [{"node_id": node_id, "coverage": coverages.get(node_id, "")} for node_id in order]
+        [{"node_id": node_id, "coverage": coverages.get(node_id, "0")} for node_id in order]
         if coverages
         else [{"node_id": node_id} for node_id in order]
     )

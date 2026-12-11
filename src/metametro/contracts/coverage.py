@@ -1,8 +1,8 @@
 """Colour CFA nodes by numeric node coverage intervals.
 
-Coverage is binned deterministically by quantiles into ``bin_0 .. bin_{m-1}``
-under the ``coverage`` namespace. Node/edge ids, sequences, and topology are
-never modified.
+Coverage is binned deterministically by quantiles into contiguous bins
+``bin_0 .. bin_{m-1}`` (default ``n_bins=4``) under the ``coverage`` namespace.
+Node/edge ids, sequences, and topology are never modified.
 """
 
 from __future__ import annotations
@@ -43,10 +43,11 @@ def colour_by_coverage(
 ) -> CfaGraph:
     """Colour CFA nodes by quantile bins of their numeric ``coverage`` column.
 
-    Edges inherit a bin when both endpoints fall in the same bin.
+    Bins are always numbered contiguously ``bin_0 .. bin_{m-1}`` (default
+    ``n_bins=4``). Edges inherit a bin when both endpoints fall in the same bin.
     """
-    if n_bins < 1:
-        raise ContractError([f"coverage n_bins must be >= 1, got {n_bins}"])
+    if isinstance(n_bins, bool) or not isinstance(n_bins, int) or n_bins < 1:
+        raise ContractError([f"coverage n_bins must be an integer >= 1, got {n_bins!r}"])
     parsed: dict[str, float] = {}
     for row in cfa.nodes:
         val = _parse_coverage(row.get("coverage"))
@@ -60,12 +61,10 @@ def colour_by_coverage(
         node_bins = {node_id: "bin_0" for node_id in parsed}
     else:
         raw_edges = np.quantile(values, np.linspace(0.0, 1.0, n_bins + 1))
-        # Deduplicate interior cut points so ties don't create empty bins.
         cuts = sorted({float(edge) for edge in raw_edges[1:-1]})
-        node_bins = {
-            node_id: f"bin_{int(np.searchsorted(cuts, value, side='right'))}"
-            for node_id, value in parsed.items()
-        }
+        raw_idx = {node_id: int(np.searchsorted(cuts, value, side="right")) for node_id, value in parsed.items()}
+        remap = {old: dense for dense, old in enumerate(sorted(set(raw_idx.values())))}
+        node_bins = {node_id: f"bin_{remap[idx]}" for node_id, idx in raw_idx.items()}
 
     node_values = {row["node_id"]: ([node_bins[row["node_id"]]] if row["node_id"] in node_bins else []) for row in cfa.nodes}
     edge_values: dict[str, list[str]] = {}

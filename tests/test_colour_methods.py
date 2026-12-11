@@ -416,3 +416,88 @@ def test_benchbuild_edge_average_colouring(tmp_path: Path) -> None:
     assert res.colourings == ("composition_kmeans", "edge_average")
     cfa = load_cfa(res.outdir / "cfa")
     assert any(row["namespace"] == "edge_average" for row in (cfa.colors or []))
+
+
+def test_gfa_coverage_partial_priority_and_validation(tmp_path: Path) -> None:
+    """Partial GFA coverage fills '0', dp beats KC on same node, mixed dp/KC and invalid tags fail (#242)."""
+    from metametro.contracts.assembly import gfa_to_cfa
+    from metametro.formats.cfa.io import dump_cfa
+    from metametro.formats.cfa.validator import validate_cfa
+
+    # Partial coverage: s2 has no dp tag -> defaults to "0" (matching FASTG), validates and dumps cleanly
+    partial = tmp_path / "partial.gfa"
+    partial.write_text("H\tVN:Z:1.0\nS\ts1\tACGT\tdp:f:12.5\nS\ts2\tTGCA\nL\ts1\t+\ts2\t+\t0M\n", encoding="utf-8")
+    g_partial = gfa_to_cfa(partial, graph_id="partial")
+    validate_cfa(g_partial)
+    dump_cfa(g_partial, tmp_path / "partial_cfa")
+    assert {r["node_id"]: r["coverage"] for r in g_partial.nodes} == {"s1": "12.5", "s2": "0"}
+    assert g_partial.metadata["source"]["coverage_unit"] == "depth"
+
+    # Both dp and KC on the same segment: dp takes priority
+    both = tmp_path / "both.gfa"
+    both.write_text("H\tVN:Z:1.0\nS\ts1\tACGT\tKC:i:500\tdp:f:14.0\n", encoding="utf-8")
+    g_both = gfa_to_cfa(both, graph_id="both")
+    assert g_both.nodes[0]["coverage"] == "14.0"
+    assert g_both.metadata["source"]["coverage_unit"] == "depth"
+
+    # Mixed dp on s1 and only KC on s2 -> ContractError
+    mixed = tmp_path / "mixed.gfa"
+    mixed.write_text("H\tVN:Z:1.0\nS\ts1\tACGT\tdp:f:10.0\nS\ts2\tTGCA\tKC:i:200\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="mixes dp"):
+        gfa_to_cfa(mixed, graph_id="mixed")
+
+    # Invalid tags: nan, inf, negative, float in :i: tag
+    for bad_tag in ("dp:f:nan", "dp:f:inf", "dp:f:-1.0", "dp:i:12.5", "KC:i:-5"):
+        bad = tmp_path / "bad.gfa"
+        bad.write_text(f"H\tVN:Z:1.0\nS\ts1\tACGT\t{bad_tag}\n", encoding="utf-8")
+        with pytest.raises(ContractError):
+            gfa_to_cfa(bad, graph_id="bad")
+
+
+def test_coverage_colouring_exact_bins_edge_inheritance_and_ties() -> None:
+    """``colour_by_coverage`` assigns contiguous bin_0..bin_{m-1}, inherits same-bin edges, rejects bool (#242)."""
+    from metametro.contracts.coverage import colour_by_coverage
+    from metametro.formats.cfa.model import CfaGraph
+    from metametro.formats.cfa.validator import parse_color_set
+
+    def _node_and_edge_bins(coloured: CfaGraph) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        id_val = {int(r["color_id"]): r["value"] for r in (coloured.colors or []) if r["namespace"] == "coverage"}
+        nb = {r["node_id"]: [id_val[c] for c in parse_color_set(r.get("color_set", "")) if c in id_val] for r in coloured.nodes}
+        eb = {r["edge_id"]: [id_val[c] for c in parse_color_set(r.get("color_set", "")) if c in id_val] for r in coloured.edges}
+        return nb, eb
+
+    # Ties [1, 1, 1, 10] must produce contiguous bin_0 and bin_1 (never skip bin_0)
+    ties = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ties", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
+        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "GGGG", "n4": "TTTT"},
+        nodes=[
+            {"node_id": "n1", "coverage": "1.0"},
+            {"node_id": "n2", "coverage": "1.0"},
+            {"node_id": "n3", "coverage": "1.0"},
+            {"node_id": "n4", "coverage": "10.0"},
+        ],
+        edges=[
+            {"edge_id": "e_same", "source": "n1", "target": "n2"},
+            {"edge_id": "e_diff", "source": "n3", "target": "n4"},
+        ],
+        node_header=["node_id", "coverage"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    nb, eb = _node_and_edge_bins(colour_by_coverage(ties, n_bins=4, operation="replace"))
+    assert nb == {"n1": ["bin_0"], "n2": ["bin_0"], "n3": ["bin_0"], "n4": ["bin_1"]}
+    assert eb == {"e_same": ["bin_0"], "e_diff": []}
+
+    # Large n_bins (100) on 5 distinct values produces contiguous bin_0..bin_4 (never bin_99)
+    five = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "five", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
+        sequences={f"n{i}": "ACGT" for i in range(5)},
+        nodes=[{"node_id": f"n{i}", "coverage": str(float(i + 1))} for i in range(5)],
+        edges=[],
+        node_header=["node_id", "coverage"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    nb5, _ = _node_and_edge_bins(colour_by_coverage(five, n_bins=100, operation="replace"))
+    assert [nb5[f"n{i}"][0] for i in range(5)] == [f"bin_{i}" for i in range(5)]
+
+    with pytest.raises(ContractError, match="integer"):
+        colour_by_coverage(ties, n_bins=True)
