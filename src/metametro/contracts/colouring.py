@@ -415,6 +415,15 @@ VALUE_KINDS = ("categorical", "discrete", "weighted")
 SPLIT_POLICIES = ("copy", "proportional")
 
 
+def _to_finite_float(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ContractError([f"{label} must be a finite real number, got {value!r}"])
+    num = float(value)
+    if not (num == num and abs(num) != float("inf")):
+        raise ContractError([f"{label} must be finite, got {value!r}"])
+    return num
+
+
 @dataclass(frozen=True)
 class ColouringPolicy:
     """Type and split/merge contract for a colouring namespace.
@@ -438,6 +447,8 @@ class ColouringPolicy:
             errors.append(f"unknown value_kind: {self.value_kind!r}")
         if self.split not in SPLIT_POLICIES:
             errors.append(f"unknown split policy: {self.split!r}")
+        if self.value_kind in {"categorical", "discrete"} and self.split == "proportional":
+            errors.append(f"split='proportional' is only valid for value_kind='weighted', got {self.value_kind!r}")
         if not self.merge_parallel or not isinstance(self.merge_parallel, str):
             errors.append("merge_parallel must be a non-empty strategy name")
         if not self.merge_adjacent or not isinstance(self.merge_adjacent, str):
@@ -471,10 +482,10 @@ NAMESPACE_POLICIES: dict[str, ColouringPolicy] = {
     "composition": DISCRETE_POLICY,
     "kraken2": CATEGORICAL_POLICY,
     "kaiju": CATEGORICAL_POLICY,
-    "decaying": WEIGHTED_POLICY,
+    "decaying": CATEGORICAL_POLICY,
     "accession": CATEGORICAL_POLICY,
-    "coverage": WEIGHTED_POLICY,
-    "entropy": WEIGHTED_POLICY,
+    "coverage": DISCRETE_POLICY,
+    "entropy": DISCRETE_POLICY,
     "edge_average": CATEGORICAL_POLICY,
 }
 
@@ -500,23 +511,23 @@ def _merge_union(values: Sequence[Any], _weights: Sequence[float] | None = None)
 
 
 def _merge_sum(values: Sequence[Any], _weights: Sequence[float] | None = None) -> float:
-    return float(sum(float(v) for v in values))
+    return float(sum(_to_finite_float(v, "sum value") for v in values))
 
 
 def _merge_length_weighted_mean(values: Sequence[Any], weights: Sequence[float] | None = None) -> float:
-    nums = [float(v) for v in values]
+    nums = [_to_finite_float(v, "length_weighted_mean value") for v in values]
     if not nums:
-        return 0.0
+        raise ContractError(["length_weighted_mean requires at least one value"])
     if weights is None:
         return float(sum(nums) / len(nums))
     if len(weights) != len(nums):
         raise ContractError(["length_weighted_mean requires weights of the same length as values"])
-    w = [float(x) for x in weights]
+    w = [_to_finite_float(x, "length_weighted_mean weight") for x in weights]
     if any(x < 0 for x in w):
         raise ContractError(["length_weighted_mean weights must be non-negative"])
     total = sum(w)
     if total <= 0:
-        return float(sum(nums) / len(nums))
+        raise ContractError(["length_weighted_mean weights must sum to > 0"])
     return float(sum(v * wt for v, wt in zip(nums, w)) / total)
 
 
@@ -529,9 +540,13 @@ _BUILTIN_MERGE_STRATEGIES = frozenset(_MERGE_STRATEGIES)
 
 
 def register_merge_strategy(name: str, fn: MergeFn) -> None:
-    """Register a pluggable merge strategy by ``name``."""
-    if not name or any(ch.isspace() for ch in name):
+    """Register a pluggable merge strategy by ``name``. Built-in strategies cannot be overwritten."""
+    if not isinstance(name, str) or not name or any(ch.isspace() for ch in name):
         raise ContractError([f"merge strategy name must be a non-empty token, got {name!r}"])
+    if name in _BUILTIN_MERGE_STRATEGIES:
+        raise ContractError([f"cannot overwrite built-in merge strategy: {name}"])
+    if not callable(fn):
+        raise ContractError([f"merge strategy {name!r} must be callable"])
     _MERGE_STRATEGIES[name] = fn
 
 
@@ -563,14 +578,14 @@ def apply_split(
 ) -> list[Any]:
     """Split ``value`` according to ``policy.split`` (``copy`` or ``proportional``)."""
     if fractions is not None:
-        fracs = [float(f) for f in fractions]
+        fracs = [_to_finite_float(f, "fraction") for f in fractions]
         if not fracs or any(f < 0 for f in fracs) or sum(fracs) <= 0:
             raise ContractError(["fractions must be non-empty, non-negative, and sum to > 0"])
         total = sum(fracs)
         norm = [f / total for f in fracs]
     else:
-        if parts < 1:
-            raise ContractError([f"parts must be >= 1, got {parts}"])
+        if isinstance(parts, bool) or not isinstance(parts, int) or parts < 1:
+            raise ContractError([f"parts must be an integer >= 1, got {parts!r}"])
         norm = [1.0 / parts] * parts
 
     if policy.split == "copy":
@@ -586,7 +601,7 @@ def apply_split(
                 out.append(value)
         return out
     # proportional
-    num = float(value)
+    num = _to_finite_float(value, "proportional split value")
     return [num * f for f in norm]
 
 
