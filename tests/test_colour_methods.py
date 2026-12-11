@@ -501,3 +501,34 @@ def test_coverage_colouring_exact_bins_edge_inheritance_and_ties() -> None:
 
     with pytest.raises(ContractError, match="integer"):
         colour_by_coverage(ties, n_bins=True)
+
+
+def test_composition_params_identity_manifest_and_build_all_mismatch(tmp_path: Path) -> None:
+    """Non-default composition_k/n_clusters split identity, record in manifest, and build_all checks built dirs only (#316)."""
+    import importlib
+
+    build_mod = importlib.import_module("metametro.bench.build")
+    build, build_all = build_mod.build, build_mod.build_all
+    from metametro.tables import read_yaml
+
+    r4 = build("bubble_strain_2", outdir=tmp_path / "k4", composition_k=4, composition_n_clusters=8)
+    r3 = build("bubble_strain_2", outdir=tmp_path / "k3", composition_k=3, composition_n_clusters=4)
+    assert r4.identity != r3.identity
+    m3 = read_yaml(r3.outdir / "manifest.yaml")
+    assert m3["features"]["kmer_k"] == 3
+    assert m3["composition_n_clusters"] == 4
+
+    # build_all with contract-only community dirs + built inprocess dirs works on repeat with same params
+    root = tmp_path / "all_root"
+    first = build_all(root=root, composition_k=3, composition_n_clusters=4)
+    assert any(r.status == "contract" for r in first)
+    second = build_all(root=root, composition_k=3, composition_n_clusters=4)
+    assert all(r.status == "present" for r in second)
+
+    # Repeating build_all with default params against a k=3 built root raises ContractError (N3)
+    with pytest.raises(ContractError, match="kmer_k=3"):
+        build_all(root=root)
+
+    # Mismatched n_clusters reports actual existing n_clusters=4 (N2)
+    with pytest.raises(ContractError, match="composition_n_clusters=4"):
+        build_all(root=root, composition_k=3, composition_n_clusters=6)

@@ -241,25 +241,26 @@ def build_all(
             from metametro.bench.ground_truth import check_gold_digest
 
             check_gold_digest(destination)
-            if composition_k is not None or composition_n_clusters is not None:
-                existing_manifest = read_yaml(destination / "manifest.yaml") or {}
+            existing_manifest = read_yaml(destination / "manifest.yaml") or {}
+            if existing_manifest.get("status") == "built":
                 existing_features = existing_manifest.get("features") or {}
-                if composition_k is not None and existing_features.get("kmer_k") != composition_k:
+                existing_k = existing_features.get("kmer_k", 4)
+                wanted_k = composition_k if composition_k is not None else 4
+                if existing_k != wanted_k:
                     raise ContractError(
                         [
-                            f"{spec.name} at {destination} was built with kmer_k={existing_features.get('kmer_k')}, "
-                            f"not composition_k={composition_k}; rebuild into a clean directory"
+                            f"{spec.name} at {destination} was built with kmer_k={existing_k}, "
+                            f"not composition_k={wanted_k}; rebuild into a clean directory"
                         ]
                     )
-                if (
-                    composition_n_clusters is not None
-                    and existing_manifest.get("composition_n_clusters", 8) != composition_n_clusters
-                ):
+                existing_n = existing_manifest.get("composition_n_clusters", 8)
+                wanted_n = composition_n_clusters if composition_n_clusters is not None else 8
+                if existing_n != wanted_n:
                     raise ContractError(
                         [
                             f"{spec.name} at {destination} was built with "
-                            f"composition_n_clusters={existing_features.get('composition_n_clusters', 8)}, "
-                            f"not {composition_n_clusters}; rebuild into a clean directory"
+                            f"composition_n_clusters={existing_n}, "
+                            f"not {wanted_n}; rebuild into a clean directory"
                         ]
                     )
             results.append(
