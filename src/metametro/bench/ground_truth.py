@@ -177,7 +177,7 @@ def check_gold_digest(outdir: Path) -> None:
     an older MetaMetro is refused. Another bench built before ``gold.sha256``
     existed has no such file and passes.
     """
-    from metametro.bench.registry import canonical_gold
+    from metametro.bench.registry import canonical_gold, canonical_identity
     from metametro.tables import read_yaml
 
     outdir = Path(outdir)
@@ -187,8 +187,16 @@ def check_gold_digest(outdir: Path) -> None:
     bench = manifest.get("bench")
     expected = None
     if bench and manifest.get("status") == "built":
+        identity_path = outdir / "identity.sha256"
+        built_id = (
+            identity_path.read_text(encoding="utf-8").split()[0]
+            if identity_path.is_file() and identity_path.read_text(encoding="utf-8").strip()
+            else manifest.get("identity")
+        )
         try:
-            expected = canonical_gold(str(bench))
+            canon_id = canonical_identity(str(bench))
+            if canon_id is not None and built_id == canon_id:
+                expected = canonical_gold(str(bench))
         except ContractError:
             expected = None
     if not record.is_file():
