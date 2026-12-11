@@ -129,6 +129,18 @@ labels.edge_colors                         # CSR edge order of load_bench_cgt(be
 
 On the bubble benches `decaying` therefore leaks `composition` (or `kraken2` / `kaiju` when that layer was painted), not gold taxon. On `mock_bubble`, `mock_chain`, `bubble_reads_2`, and `synthetic_reads_2` it leaks `sample`.
 
+## Three layers of a benchmark
+
+Every built benchmark directory separates its data into three layers so that evaluation targets never leak into model inputs:
+
+| Layer | What it holds | Written by | Read by |
+|---|---|---|---|
+| **Features** | Dense numeric node (and optional edge) feature matrices on the CGT (`cgt/node_features.npy`, `node_feature_names`), such as k-mer composition from `metametro.bench.features.node_feature_layer` | `materialize()` during `benchbuild` | `load_bench_cgt(outdir)` (or `load_cgt(outdir / "cgt")`) |
+| **Colours** | Non-gold colour namespaces painted onto the CFA/CDBG/CGT (`as_built`, `composition_kmeans`, `coverage_kmeans`, `kraken2`, `kaiju`, `decaying`, etc.) | Colourings registered in `metametro.bench.colourings` during `materialize()` | `load_bench_cfa(outdir, namespaces=...)`, `load_bench_cdbg(outdir, namespaces=...)`, `load_bench_cgt(outdir, namespaces=...)` (and `load_bench_graph` in downstream tools) |
+| **Gold** | Evaluation targets stripped before any colouring runs (`ground_truth/<namespace>_nodes.tsv`, `<namespace>_edges.tsv`, `taxon_values.tsv`, `taxon_membership.tsv`, `bubbles.tsv`, `gold.sha256`); declared per bench in `manifest.yaml` (`gold_namespaces`) | `split_gold()` + `write_gold()` (and phage bubble/membership writers) during `materialize()` | `load_bench_gold(outdir, namespace=...)`, `load_bench_gold_all(outdir)`, `load_bench_gold_cgt(outdir, namespace=...)`, `load_bench_gold_bubbles(outdir)` |
+
+Asking `load_bench_cfa` or `load_bench_cgt` for a gold namespace raises `ContractError` pointing to `load_bench_gold` / `load_bench_gold_cgt`.
+
 ## Layout
 
 Generation code:
