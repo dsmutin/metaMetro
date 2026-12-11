@@ -38,7 +38,7 @@ def _tiny() -> CfaGraph:
 def test_registry_lists_migrated_colourings() -> None:
     names = registered_names()
     assert names[0] == "as_built"
-    assert names[-1] == "decaying"
+    assert names[-2:] == ("decaying", "edge_average")
     listed = {name: (namespace, auto) for name, namespace, auto in listed_colourings()}
     assert listed["composition_kmeans"] == ("composition", True)
     assert listed["kraken2"] == ("kraken2", True)
@@ -348,3 +348,58 @@ def test_entropy_colouring_bins_and_preserves_topology(tmp_path: Path) -> None:
     assert "entropy" in res.colourings
     cfa = load_cfa(res.outdir / "cfa")
     assert any(row["namespace"] == "entropy" for row in (cfa.colors or []))
+
+
+def test_edge_colouring_average_and_intersection_modes() -> None:
+    """``colour_edges_by_averaging`` supports average (>=threshold, no argmax) and intersection, never reads gold."""
+    from metametro.contracts.colouring import paint_namespace
+    from metametro.contracts.edge_colouring import colour_edges_by_averaging
+    from metametro.formats.cfa.model import CfaGraph
+    from metametro.formats.cfa.validator import parse_color_set
+
+    base = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ec", "graph_type": "generic"},
+        sequences={"u": "AAAA", "v": "CCCC", "w": "GGGG"},
+        nodes=[{"node_id": "u"}, {"node_id": "v"}, {"node_id": "w"}],
+        edges=[
+            {"edge_id": "e_uv", "source": "u", "target": "v"},
+            {"edge_id": "e_vw", "source": "v", "target": "w"},
+        ],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    # u={c0, c1}, v={c0}, w={} -> average on e_uv: c0=0.75, c1=0.25 -> only c0; on e_vw: c0=0.5 -> c0
+    coloured = paint_namespace(base, {"u": ["c0", "c1"], "v": ["c0"], "w": []}, {"e_uv": [], "e_vw": []}, namespace="composition")
+    nodes_before = [dict(r) for r in coloured.nodes]
+
+    avg = colour_edges_by_averaging(coloured, source="composition", mode="average", threshold=0.5)
+    assert avg.nodes == nodes_before
+    id_val = {int(r["color_id"]): r["value"] for r in (avg.colors or []) if r["namespace"] == "edge_average"}
+    edge_map = {r["edge_id"]: [id_val[c] for c in parse_color_set(r.get("color_set", "")) if c in id_val] for r in avg.edges}
+    assert edge_map == {"e_uv": ["composition:c0"], "e_vw": ["composition:c0"]}
+
+    # With threshold=0.8 neither edge reaches 0.8 -> empty (no argmax fallback)
+    strict = colour_edges_by_averaging(coloured, source="composition", mode="average", threshold=0.8)
+    id_val_s = {int(r["color_id"]): r["value"] for r in (strict.colors or []) if r["namespace"] == "edge_average"}
+    edge_map_s = {r["edge_id"]: [id_val_s[c] for c in parse_color_set(r.get("color_set", "")) if c in id_val_s] for r in strict.edges}
+    assert edge_map_s == {"e_uv": [], "e_vw": []}
+
+    # Intersection mode: e_uv -> c0, e_vw -> []
+    inter = colour_edges_by_averaging(coloured, source="composition", mode="intersection")
+    id_val_i = {int(r["color_id"]): r["value"] for r in (inter.colors or []) if r["namespace"] == "edge_average"}
+    edge_map_i = {r["edge_id"]: [id_val_i[c] for c in parse_color_set(r.get("color_set", "")) if c in id_val_i] for r in inter.edges}
+    assert edge_map_i == {"e_uv": ["composition:c0"], "e_vw": []}
+
+    with pytest.raises(ContractError, match="gold"):
+        colour_edges_by_averaging(coloured, source="taxon")
+
+
+def test_benchbuild_edge_average_colouring(tmp_path: Path) -> None:
+    """``edge_average`` runs via ``build()`` / ``--colouring edge_average`` after vertex colourings."""
+    from metametro.bench import build
+    from metametro.formats.cfa.io import load_cfa
+
+    res = build("bubble_strain_2", outdir=tmp_path / "ea", colourings=("composition_kmeans", "edge_average"))
+    assert res.colourings == ("composition_kmeans", "edge_average")
+    cfa = load_cfa(res.outdir / "cfa")
+    assert any(row["namespace"] == "edge_average" for row in (cfa.colors or []))

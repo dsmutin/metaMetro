@@ -61,6 +61,8 @@ class BuildContext:
     decay: float = 0.5
     decay_iterations: int = 4
     decay_threshold: float = 0.5
+    edge_colouring_mode: str = "average"
+    edge_colouring_threshold: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ NAMESPACES = {
     "read_accession": "accession",
     "coverage": "coverage",
     "entropy": "entropy",
+    "edge_average": "edge_average",
 }
 
 
@@ -324,6 +327,23 @@ def _entropy(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
     return colour_by_entropy(graph, operation=_operation(graph))
 
 
+def _edge_average_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    from metametro.contracts.edge_colouring import edge_colour_sources
+
+    return bool(graph.edges) and bool(edge_colour_sources(graph))
+
+
+def _edge_average(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.edge_colouring import colour_edges_by_averaging
+
+    return colour_edges_by_averaging(
+        graph,
+        mode=ctx.edge_colouring_mode,
+        threshold=ctx.edge_colouring_threshold,
+        operation=_operation(graph),
+    )
+
+
 def _install_builtins() -> None:
     if "as_built" not in _REGISTRY:
         register("as_built", _as_built, namespace=None)
@@ -349,6 +369,8 @@ def _install_builtins() -> None:
         register("entropy", _entropy, available=_entropy_available, auto=False, namespace="entropy")
     if "decaying" not in _REGISTRY:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
+    if "edge_average" not in _REGISTRY:
+        register("edge_average", _edge_average, available=_edge_average_available, auto=False, namespace="edge_average")
 
 
 _install_builtins()

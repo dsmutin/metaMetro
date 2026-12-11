@@ -475,6 +475,7 @@ NAMESPACE_POLICIES: dict[str, ColouringPolicy] = {
     "accession": CATEGORICAL_POLICY,
     "coverage": WEIGHTED_POLICY,
     "entropy": WEIGHTED_POLICY,
+    "edge_average": CATEGORICAL_POLICY,
 }
 
 

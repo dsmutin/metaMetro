@@ -83,6 +83,7 @@ Other registered colourings write other namespaces and are not a breaking change
 | `read_accession` | `accession` | Read-id accession prefix. Explicit only. |
 | `coverage` | `coverage` | Quantile bins of numeric node `coverage` (from FASTG or GFA `dp`/`KC` tags; `colour_by_coverage`). Explicit only (`--colouring coverage`). |
 | `entropy` | `entropy` | Quantile bins of node sequence Shannon entropy (`colour_by_entropy`). Registered before `decaying`; explicit only (`--colouring entropy`). |
+| `edge_average` | `edge_average` | Edge colouring from incident vertex distributions (`colour_edges_by_averaging`): `mode="average"` (threshold 0.5, no argmax) or `mode="intersection"`, reading non-gold layers only and writing `target=("edge",)`. Registered after all vertex colourings; explicit only (`--colouring edge_average`). |
 
 ### Colouring policies (split and merge)
 
