@@ -75,3 +75,26 @@ def test_requesting_taxon_as_colour_fails(tmp_path: Path) -> None:
     for loader in (load_bench_cfa, load_bench_cgt):
         with pytest.raises(ContractError, match="load_bench_gold"):
             loader(result.outdir, namespaces=["taxon"])
+
+
+def test_run_ds_on_bench_with_load_bench_gold_cgt_labels(tmp_path: Path) -> None:
+    """``run_ds`` runs on a built bench when node labels are supplied from ``load_bench_gold_cgt``."""
+    from dataclasses import replace
+
+    from metametro.contracts.ds import run_ds
+
+    result = build("bubble_strain_2", outdir=tmp_path / "out")
+    cgt = load_bench_cgt(result.outdir)
+    assert cgt.node_labels is None
+    gold = load_bench_gold_cgt(result.outdir)
+    assert gold.num_nodes == cgt.num_nodes
+    assert np.array_equal(gold.indptr, cgt.indptr)
+    assert np.array_equal(gold.indices, cgt.indices)
+    assert np.all(gold.node_colors.sum(axis=1) > 0)
+
+    node_labels = np.argmax(gold.node_colors, axis=1).astype(np.int64)
+    labelled = replace(cgt, node_labels=node_labels)
+    out = run_ds(labelled, epochs=5, seed=0)
+    assert len(out["result"]) == cgt.num_nodes
+    assert all(row["predicted_label"] in (0, 1) for row in out["result"])
+    assert all(0.0 <= row["probability"] <= 1.0 for row in out["result"])
