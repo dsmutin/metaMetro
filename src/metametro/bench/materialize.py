@@ -96,7 +96,14 @@ def materialize(
         before_identity(outdir)
     gold_sha256 = write_gold_digest(outdir)
     applied = tuple(names)
-    digest = graph_identity(coloured, colourings=applied, ground_truth=gold_identity_lines(gold))
+    extra_identity: list[str] = []
+    if ctx.composition_k != 4:
+        extra_identity.append(f"features\tkmer_k={ctx.composition_k}")
+    if ctx.composition_n_clusters != 8:
+        extra_identity.append(f"composition\tn_clusters={ctx.composition_n_clusters}")
+    digest = graph_identity(
+        coloured, colourings=applied, ground_truth=gold_identity_lines(gold), extra=extra_identity
+    )
     write_identity(outdir / "identity.sha256", digest)
     write_yaml(
         outdir / "manifest.yaml",
@@ -112,6 +119,7 @@ def materialize(
             "n_edges": len(coloured.edges),
             "n_unitigs": len(cdbg.unitigs),
             "features": {"kmer_k": ctx.composition_k, "node": len(node_names)},
+            "composition_n_clusters": ctx.composition_n_clusters,
             "gold_namespaces": list(declared),
             "gold_sha256": gold_sha256,
         },

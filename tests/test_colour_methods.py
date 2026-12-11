@@ -206,10 +206,23 @@ def test_composition_params_validation(tmp_path: Path) -> None:
     """Invalid ``composition_k`` or ``composition_n_clusters`` raises ``ContractError`` before writing."""
     from metametro.bench import build
 
-    with pytest.raises(ContractError, match="composition_k"):
-        build("bubble_strain_2", outdir=tmp_path / "bad_k", composition_k=0)
-    with pytest.raises(ContractError, match="composition_n_clusters"):
-        build("bubble_strain_2", outdir=tmp_path / "bad_c", composition_n_clusters=1)
+    for bad_k in (0, 7, True, 3.5, "3"):
+        with pytest.raises(ContractError, match="composition_k"):
+            build("bubble_strain_2", outdir=tmp_path / f"bad_k_{bad_k}", composition_k=bad_k)  # type: ignore[arg-type]
+    for bad_c in (1, False, 2.5, "2"):
+        with pytest.raises(ContractError, match="composition_n_clusters"):
+            build("bubble_strain_2", outdir=tmp_path / f"bad_c_{bad_c}", composition_n_clusters=bad_c)  # type: ignore[arg-type]
+
+    default_res = build("bubble_strain_2", outdir=tmp_path / "def", colourings=("composition_kmeans",))
+    k3_res = build("bubble_strain_2", outdir=tmp_path / "k3", colourings=("composition_kmeans",), composition_k=3)
+    c2_res = build(
+        "bubble_strain_2", outdir=tmp_path / "c2", colourings=("composition_kmeans",), composition_n_clusters=2
+    )
+    assert k3_res.identity != default_res.identity
+    assert c2_res.identity != default_res.identity
+    from metametro.tables import read_yaml
+
+    assert read_yaml(c2_res.outdir / "manifest.yaml")["composition_n_clusters"] == 2
 
 
 def test_composition_kmeans_unitig_shorter_than_k() -> None:

@@ -76,12 +76,20 @@ class ClassifierInputs:
             for name, path in self.given().items()
             if not path.exists()
         ]
-        if self.composition_k is not None and self.composition_k < 1:
-            errors.append(f"composition_k (--composition-k) must be >= 1, got {self.composition_k}")
-        if self.composition_n_clusters is not None and self.composition_n_clusters < 2:
-            errors.append(
-                f"composition_n_clusters (--composition-n-clusters) must be >= 2, got {self.composition_n_clusters}"
-            )
+        if self.composition_k is not None:
+            if isinstance(self.composition_k, bool) or not isinstance(self.composition_k, int):
+                errors.append(f"composition_k (--composition-k) must be an integer, got {self.composition_k!r}")
+            elif not (1 <= self.composition_k <= 6):
+                errors.append(f"composition_k (--composition-k) must be between 1 and 6, got {self.composition_k}")
+        if self.composition_n_clusters is not None:
+            if isinstance(self.composition_n_clusters, bool) or not isinstance(self.composition_n_clusters, int):
+                errors.append(
+                    f"composition_n_clusters (--composition-n-clusters) must be an integer, got {self.composition_n_clusters!r}"
+                )
+            elif self.composition_n_clusters < 2:
+                errors.append(
+                    f"composition_n_clusters (--composition-n-clusters) must be >= 2, got {self.composition_n_clusters}"
+                )
         if errors:
             raise ContractError(errors)
 
@@ -225,6 +233,27 @@ def build_all(
             from metametro.bench.ground_truth import check_gold_digest
 
             check_gold_digest(destination)
+            if composition_k is not None or composition_n_clusters is not None:
+                existing_manifest = read_yaml(destination / "manifest.yaml") or {}
+                existing_features = existing_manifest.get("features") or {}
+                if composition_k is not None and existing_features.get("kmer_k") != composition_k:
+                    raise ContractError(
+                        [
+                            f"{spec.name} at {destination} was built with kmer_k={existing_features.get('kmer_k')}, "
+                            f"not composition_k={composition_k}; rebuild into a clean directory"
+                        ]
+                    )
+                if (
+                    composition_n_clusters is not None
+                    and existing_manifest.get("composition_n_clusters", 8) != composition_n_clusters
+                ):
+                    raise ContractError(
+                        [
+                            f"{spec.name} at {destination} was built with "
+                            f"composition_n_clusters={existing_features.get('composition_n_clusters', 8)}, "
+                            f"not {composition_n_clusters}; rebuild into a clean directory"
+                        ]
+                    )
             results.append(
                 BuildResult(
                     spec=spec,
@@ -283,7 +312,7 @@ def _finish_manifest(
     previous = destination / "manifest.yaml"
     if status == "built" and previous.is_file():
         written = read_yaml(previous)
-        for key in ("features", "gold_sha256"):
+        for key in ("features", "gold_sha256", "composition_n_clusters"):
             if written.get(key) is not None:
                 manifest[key] = written[key]
     write_yaml(destination / "manifest.yaml", manifest)

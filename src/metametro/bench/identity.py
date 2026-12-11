@@ -20,7 +20,11 @@ def _colour(row: dict[str, str]) -> str:
 
 
 def graph_identity(
-    graph: CfaGraph, *, colourings: tuple[str, ...], ground_truth: Sequence[str] = ()
+    graph: CfaGraph,
+    *,
+    colourings: tuple[str, ...],
+    ground_truth: Sequence[str] = (),
+    extra: Sequence[str] = (),
 ) -> str:
     """SHA-256 of the coloured CFA, independent of directory layout.
 
@@ -44,6 +48,7 @@ def graph_identity(
     for row in graph.colors or []:
         lines.append(f"palette\t{row.get('color_id', '')}\t{row.get('namespace', '')}\t{row.get('value', '')}")
     lines.extend(ground_truth)
+    lines.extend(extra)
     payload = "\n".join(lines) + "\n"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
