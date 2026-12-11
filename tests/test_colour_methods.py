@@ -532,3 +532,100 @@ def test_composition_params_identity_manifest_and_build_all_mismatch(tmp_path: P
     # Mismatched n_clusters reports actual existing n_clusters=4 (N2)
     with pytest.raises(ContractError, match="composition_n_clusters=4"):
         build_all(root=root, composition_k=3, composition_n_clusters=6)
+
+
+def test_quantile_ties_at_minimum_for_entropy_and_coverage() -> None:
+    """Ties at minimum ([0, 0, 2] with n_bins=2) split cleanly into bin_0 and bin_1 (E1)."""
+    from metametro.contracts.coverage import colour_by_coverage
+    from metametro.contracts.entropy import colour_by_entropy
+    from metametro.formats.cfa.model import CfaGraph
+    from metametro.formats.cfa.validator import parse_color_set
+
+    ent_g = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ent_min", "graph_type": "generic"},
+        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "ACGT"},
+        nodes=[{"node_id": "n1"}, {"node_id": "n2"}, {"node_id": "n3"}],
+        edges=[],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    ec = colour_by_entropy(ent_g, n_bins=2, operation="replace")
+    eid = {int(r["color_id"]): r["value"] for r in (ec.colors or []) if r["namespace"] == "entropy"}
+    ebins = {r["node_id"]: [eid[c] for c in parse_color_set(r.get("color_set", "")) if c in eid] for r in ec.nodes}
+    assert ebins == {"n1": ["bin_0"], "n2": ["bin_0"], "n3": ["bin_1"]}
+
+    cov_g = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "cov_min", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
+        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "ACGT"},
+        nodes=[{"node_id": "n1", "coverage": "0"}, {"node_id": "n2", "coverage": "0"}, {"node_id": "n3", "coverage": "2"}],
+        edges=[],
+        node_header=["node_id", "coverage"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    cc = colour_by_coverage(cov_g, n_bins=2, operation="replace")
+    cid = {int(r["color_id"]): r["value"] for r in (cc.colors or []) if r["namespace"] == "coverage"}
+    cbins = {r["node_id"]: [cid[c] for c in parse_color_set(r.get("color_set", "")) if c in cid] for r in cc.nodes}
+    assert cbins == {"n1": ["bin_0"], "n2": ["bin_0"], "n3": ["bin_1"]}
+
+
+def test_registry_order_enforced_and_edge_colouring_cli_config(tmp_path: Path) -> None:
+    """Explicit selections run in registry order (E2/X2), edge_colouring_mode/threshold work in build & CLI (X1), and distinct single-label endpoints tested (X3)."""
+    from metametro.bench import build
+    from metametro.bench.cli import main as benchbuild_main
+    from metametro.contracts.colouring import paint_namespace
+    from metametro.contracts.edge_colouring import colour_edges_by_averaging
+    from metametro.formats.cfa.model import CfaGraph
+    from metametro.formats.cfa.validator import parse_color_set
+    from metametro.tables import read_yaml
+
+    # E2: ("decaying", "entropy") still runs entropy before decaying
+    r_ed = build("bubble_strain_2", outdir=tmp_path / "ed", colourings=("decaying", "entropy"))
+    assert r_ed.colourings == ("entropy", "decaying")
+
+    # X2 + X1: ("edge_average", "composition_kmeans") runs composition_kmeans first, and intersection mode is wired + recorded
+    r_int = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "ea_int",
+        colourings=("edge_average", "composition_kmeans"),
+        edge_colouring_mode="intersection",
+    )
+    assert r_int.colourings == ("composition_kmeans", "edge_average")
+    m_int = read_yaml(r_int.outdir / "manifest.yaml")
+    assert m_int["edge_colouring"] == {"mode": "intersection", "threshold": 0.5}
+
+    # CLI flags --edge-colouring-mode and --edge-colouring-threshold
+    cli_out = tmp_path / "ea_cli"
+    rc = benchbuild_main([
+        "bubble_strain_2",
+        "--outdir",
+        str(cli_out),
+        "--colouring",
+        "edge_average",
+        "--colouring",
+        "composition_kmeans",
+        "--edge-colouring-mode",
+        "average",
+        "--edge-colouring-threshold",
+        "0.75",
+    ])
+    assert rc == 0
+    m_cli = read_yaml(cli_out / "manifest.yaml")
+    assert m_cli["edge_colouring"] == {"mode": "average", "threshold": 0.75}
+    assert r_int.identity != m_cli["identity"]
+
+    # X3: two distinct single-label vertices u={c0}, v={c1}: mass=0.5 each -> kept at 0.5 (>=), dropped at 0.6
+    g2 = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "x3", "graph_type": "generic"},
+        sequences={"u": "AAAA", "v": "CCCC"},
+        nodes=[{"node_id": "u"}, {"node_id": "v"}],
+        edges=[{"edge_id": "e1", "source": "u", "target": "v"}],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    g2c = paint_namespace(g2, {"u": ["c0"], "v": ["c1"]}, {"e1": []}, namespace="composition")
+    res_half = colour_edges_by_averaging(g2c, source="composition", mode="average", threshold=0.5)
+    iv = {int(r["color_id"]): r["value"] for r in (res_half.colors or []) if r["namespace"] == "edge_average"}
+    assert sorted(iv[c] for c in parse_color_set(res_half.edges[0]["color_set"]) if c in iv) == ["composition:c0", "composition:c1"]
+    res_strict = colour_edges_by_averaging(g2c, source="composition", mode="average", threshold=0.6)
+    iv2 = {int(r["color_id"]): r["value"] for r in (res_strict.colors or []) if r["namespace"] == "edge_average"}
+    assert [iv2[c] for c in parse_color_set(res_strict.edges[0]["color_set"]) if c in iv2] == []

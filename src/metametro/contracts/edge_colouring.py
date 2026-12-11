@@ -13,7 +13,8 @@ topology remain untouched.
 
 from __future__ import annotations
 
-from typing import Sequence
+import math
+from typing import Iterable, Sequence
 
 from metametro.contracts.colouring import GOLD_NAMESPACES, colour_cfa
 from metametro.errors import ContractError
@@ -25,23 +26,29 @@ EDGE_SOURCES = ("sample", "kraken2", "kaiju", "composition", "entropy", "coverag
 _NEVER_EDGE_SOURCE = frozenset({"edge_average", "accession"})
 
 
-def edge_colour_sources(cfa: CfaGraph, source: str | Sequence[str] | None = None) -> tuple[str, ...]:
+def edge_colour_sources(
+    cfa: CfaGraph,
+    source: str | Sequence[str] | None = None,
+    *,
+    gold_namespaces: Iterable[str] | None = None,
+) -> tuple[str, ...]:
     """Return the non-gold source namespaces read by edge colouring on ``cfa``."""
     present: list[str] = []
     for row in cfa.colors or []:
         ns = str(row.get("namespace", ""))
         if ns and ns not in present:
             present.append(ns)
+    blocked_gold = set(GOLD_NAMESPACES) | set(gold_namespaces or ()) | set(cfa.metadata.get('gold_namespaces') or ())
     if source is not None:
         wanted = (source,) if isinstance(source, str) else tuple(source)
-        bad = [name for name in wanted if name in GOLD_NAMESPACES or name in _NEVER_EDGE_SOURCE]
+        bad = [name for name in wanted if name in blocked_gold or name in _NEVER_EDGE_SOURCE]
         if bad:
             raise ContractError([f"edge colouring cannot read gold or excluded colours: {', '.join(bad)}"])
         return tuple(name for name in wanted if name in present)
     for preferred in EDGE_SOURCES:
         if preferred in present:
             return (preferred,)
-    return tuple(ns for ns in present if ns not in GOLD_NAMESPACES and ns not in _NEVER_EDGE_SOURCE)
+    return tuple(ns for ns in present if ns not in blocked_gold and ns not in _NEVER_EDGE_SOURCE)
 
 
 def colour_edges_by_averaging(
@@ -52,13 +59,14 @@ def colour_edges_by_averaging(
     threshold: float = 0.5,
     operation: str = "merge",
     namespace: str = "edge_average",
+    gold_namespaces: Iterable[str] | None = None,
 ) -> CfaGraph:
     """Colour CFA edges from incident vertex colour distributions without altering nodes."""
     if mode not in EDGE_COLOURING_MODES:
         raise ContractError([f"unknown edge colouring mode: {mode!r}; expected one of {EDGE_COLOURING_MODES}"])
-    if not (0.0 < threshold <= 1.0):
-        raise ContractError([f"edge colouring threshold must be in (0, 1], got {threshold}"])
-    selected_sources = set(edge_colour_sources(cfa, source))
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not (0.0 < float(threshold) <= 1.0):
+        raise ContractError([f"edge colouring threshold must be a finite number in (0, 1], got {threshold!r}"])
+    selected_sources = set(edge_colour_sources(cfa, source, gold_namespaces=gold_namespaces))
     if not selected_sources:
         raise ContractError(["edge colouring requires at least one allowed non-gold vertex colour layer"])
 
@@ -109,7 +117,8 @@ def colour_edges_by_averaging(
             next_id += 1
 
     edge_color_ids = {eid: [val_to_id[val] for val in vals] for eid, vals in edge_values.items()}
-    return colour_cfa(
+    prev_target = list(cfa.metadata.get("colour_target") or [])
+    result = colour_cfa(
         cfa,
         node_colors=None,
         edge_colors=edge_color_ids,
@@ -117,3 +126,6 @@ def colour_edges_by_averaging(
         colors=existing_colors,
         target=("edge",),
     )
+    if "node" in prev_target and "node" not in (result.metadata.get("colour_target") or []):
+        result.metadata["colour_target"] = ["node", "edge"]
+    return result

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,8 @@ class ClassifierInputs:
     kaiju_output: Path | None = None
     composition_k: int | None = None
     composition_n_clusters: int | None = None
+    edge_colouring_mode: str | None = None
+    edge_colouring_threshold: float | None = None
 
     def given(self) -> dict[str, Path]:
         """Return the classifier paths that were given, by ``BuildContext`` field name."""
@@ -67,6 +70,10 @@ class ClassifierInputs:
             params["composition_k"] = self.composition_k
         if self.composition_n_clusters is not None:
             params["composition_n_clusters"] = self.composition_n_clusters
+        if self.edge_colouring_mode is not None:
+            params["edge_colouring_mode"] = self.edge_colouring_mode
+        if self.edge_colouring_threshold is not None:
+            params["edge_colouring_threshold"] = self.edge_colouring_threshold
         return params
 
     def check(self) -> None:
@@ -89,6 +96,16 @@ class ClassifierInputs:
             elif self.composition_n_clusters < 2:
                 errors.append(
                     f"composition_n_clusters (--composition-n-clusters) must be >= 2, got {self.composition_n_clusters}"
+                )
+        if self.edge_colouring_mode is not None and self.edge_colouring_mode not in {"average", "intersection"}:
+            errors.append(
+                f"edge_colouring_mode (--edge-colouring-mode) must be 'average' or 'intersection', got {self.edge_colouring_mode!r}"
+            )
+        if self.edge_colouring_threshold is not None:
+            t = self.edge_colouring_threshold
+            if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or not (0.0 < float(t) <= 1.0):
+                errors.append(
+                    f"edge_colouring_threshold (--edge-colouring-threshold) must be in (0, 1], got {t!r}"
                 )
         if errors:
             raise ContractError(errors)
@@ -181,6 +198,8 @@ def build(
     kaiju_output: Path | None = None,
     composition_k: int | None = None,
     composition_n_clusters: int | None = None,
+    edge_colouring_mode: str | None = None,
+    edge_colouring_threshold: float | None = None,
 ) -> BuildResult:
     """Build ``name``.
 
@@ -195,7 +214,16 @@ def build(
     before anything is written.
     """
     spec = resolve(name)
-    classifiers = ClassifierInputs(kraken_db, kraken_output, kaiju_db, kaiju_output, composition_k, composition_n_clusters)
+    classifiers = ClassifierInputs(
+        kraken_db,
+        kraken_output,
+        kaiju_db,
+        kaiju_output,
+        composition_k,
+        composition_n_clusters,
+        edge_colouring_mode,
+        edge_colouring_threshold,
+    )
     classifiers.check()
     destination = Path(outdir) if outdir is not None else default_outdir(spec, root=root)
     if destination.exists() and any(destination.iterdir()):
@@ -224,6 +252,8 @@ def build_all(
     kaiju_output: Path | None = None,
     composition_k: int | None = None,
     composition_n_clusters: int | None = None,
+    edge_colouring_mode: str | None = None,
+    edge_colouring_threshold: float | None = None,
 ) -> list[BuildResult]:
     """Build every registered benchmark.
 
@@ -285,6 +315,8 @@ def build_all(
                 kaiju_output=kaiju_output,
                 composition_k=composition_k,
                 composition_n_clusters=composition_n_clusters,
+                edge_colouring_mode=edge_colouring_mode,
+                edge_colouring_threshold=edge_colouring_threshold,
             )
         )
     return results
@@ -321,7 +353,7 @@ def _finish_manifest(
     previous = destination / "manifest.yaml"
     if status == "built" and previous.is_file():
         written = read_yaml(previous)
-        for key in ("features", "gold_sha256", "composition_n_clusters"):
+        for key in ("features", "gold_sha256", "composition_n_clusters", "edge_colouring"):
             if written.get(key) is not None:
                 manifest[key] = written[key]
     write_yaml(destination / "manifest.yaml", manifest)

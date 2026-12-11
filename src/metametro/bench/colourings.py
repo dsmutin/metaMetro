@@ -146,7 +146,8 @@ def applicable(graph: CfaGraph, ctx: BuildContext) -> tuple[Colouring, ...]:
         chosen = {name: item for name, item in _REGISTRY.items() if item.auto}
         missing: list[str] = []
     else:
-        chosen = {name: _REGISTRY[name] for name in ctx.selected if name in _REGISTRY}
+        selected_set = set(ctx.selected)
+        chosen = {name: item for name, item in _REGISTRY.items() if name in selected_set}
         missing = [name for name in ctx.selected if name not in _REGISTRY]
     if missing:
         from metametro.errors import ContractError

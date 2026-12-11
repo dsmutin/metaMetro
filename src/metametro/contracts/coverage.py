@@ -62,7 +62,7 @@ def colour_by_coverage(
     else:
         raw_edges = np.quantile(values, np.linspace(0.0, 1.0, n_bins + 1))
         cuts = sorted({float(edge) for edge in raw_edges[1:-1]})
-        raw_idx = {node_id: int(np.searchsorted(cuts, value, side="right")) for node_id, value in parsed.items()}
+        raw_idx = {node_id: int(np.searchsorted(cuts, value, side="left")) for node_id, value in parsed.items()}
         remap = {old: dense for dense, old in enumerate(sorted(set(raw_idx.values())))}
         node_bins = {node_id: f"bin_{remap[idx]}" for node_id, idx in raw_idx.items()}
 

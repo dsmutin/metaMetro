@@ -101,6 +101,11 @@ def materialize(
         extra_identity.append(f"features\tkmer_k={ctx.composition_k}")
     if ctx.composition_n_clusters != 8:
         extra_identity.append(f"composition\tn_clusters={ctx.composition_n_clusters}")
+    if "edge_average" in applied:
+        if ctx.edge_colouring_mode != "average":
+            extra_identity.append(f"edge_average\tmode={ctx.edge_colouring_mode}")
+        if ctx.edge_colouring_threshold != 0.5:
+            extra_identity.append(f"edge_average\tthreshold={ctx.edge_colouring_threshold}")
     digest = graph_identity(
         coloured, colourings=applied, ground_truth=gold_identity_lines(gold), extra=extra_identity
     )
@@ -120,6 +125,7 @@ def materialize(
             "n_unitigs": len(cdbg.unitigs),
             "features": {"kmer_k": ctx.composition_k, "node": len(node_names)},
             "composition_n_clusters": ctx.composition_n_clusters,
+            **({"edge_colouring": {"mode": ctx.edge_colouring_mode, "threshold": ctx.edge_colouring_threshold}} if "edge_average" in applied else {}),
             "gold_namespaces": list(declared),
             "gold_sha256": gold_sha256,
         },
