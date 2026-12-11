@@ -161,3 +161,85 @@ def test_composition_layer_is_paragvae_fallback_kmeans(tmp_path: Path) -> None:
     assert np.array_equal(layer, reference)
     cdbg = load_cdbg(result.outdir / "cdbg")
     assert len(cdbg.unitigs) == reference.shape[0]
+
+
+def test_composition_params_passed_through_build_and_cli(tmp_path: Path) -> None:
+    """``composition_k`` and ``composition_n_clusters`` reach ``BuildContext`` from ``build()`` and CLI."""
+    from metametro.bench import build
+    from metametro.bench.cli import main as benchbuild_main
+    from metametro.formats.cfa.io import load_cfa
+    from metametro.tables import read_yaml
+
+    res_api = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "api",
+        colourings=("composition_kmeans",),
+        composition_k=3,
+        composition_n_clusters=2,
+    )
+    manifest_api = read_yaml(res_api.outdir / "manifest.yaml")
+    assert manifest_api["features"]["kmer_k"] == 3
+    cfa_api = load_cfa(res_api.outdir / "cfa")
+    comp_values = {row["value"] for row in (cfa_api.colors or []) if row["namespace"] == "composition"}
+    assert 1 <= len(comp_values) <= 2
+
+    rc = benchbuild_main(
+        [
+            "bubble_strain_2",
+            "--outdir",
+            str(tmp_path / "cli"),
+            "--colouring",
+            "composition_kmeans",
+            "--composition-k",
+            "3",
+            "--composition-n-clusters",
+            "2",
+        ]
+    )
+    assert rc == 0
+    manifest_cli = read_yaml(tmp_path / "cli" / "manifest.yaml")
+    assert manifest_cli["features"]["kmer_k"] == 3
+    assert manifest_cli["identity"] == manifest_api["identity"]
+
+
+def test_composition_params_validation(tmp_path: Path) -> None:
+    """Invalid ``composition_k`` or ``composition_n_clusters`` raises ``ContractError`` before writing."""
+    from metametro.bench import build
+
+    with pytest.raises(ContractError, match="composition_k"):
+        build("bubble_strain_2", outdir=tmp_path / "bad_k", composition_k=0)
+    with pytest.raises(ContractError, match="composition_n_clusters"):
+        build("bubble_strain_2", outdir=tmp_path / "bad_c", composition_n_clusters=1)
+
+
+def test_composition_kmeans_unitig_shorter_than_k() -> None:
+    """A unitig shorter than ``k`` gets a zero k-mer vector and ``composition_kmeans`` stays deterministic."""
+    from metametro.bench.colourings import BuildContext, applicable
+    from metametro.contracts.composition import canonical_kmer_index, kmer_vector
+    from metametro.formats.cfa.model import CfaGraph
+
+    idx = canonical_kmer_index(4)
+    assert float(kmer_vector("ACG", 4, idx).sum()) == 0.0
+
+    graph = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "short_u", "graph_type": "generic"},
+        sequences={"u_short": "ACG", "u_long1": "ACGTACGTACGT", "u_long2": "GGGGCCCCAAAA"},
+        nodes=[{"node_id": nid} for nid in ("u_short", "u_long1", "u_long2")],
+        edges=[
+            {"edge_id": "e1", "source": "u_short", "target": "u_long1"},
+            {"edge_id": "e2", "source": "u_long1", "target": "u_long2"},
+        ],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    ctx = BuildContext(selected=("composition_kmeans",), composition_k=4, composition_n_clusters=2)
+    chosen = applicable(graph, ctx)
+    assert [c.name for c in chosen] == ["composition_kmeans"]
+    coloured = chosen[0].apply(graph, ctx)
+    assert [row["node_id"] for row in coloured.nodes] == ["u_short", "u_long1", "u_long2"]
+    assert [row["edge_id"] for row in coloured.edges] == ["e1", "e2"]
+    comp_colors = [row for row in (coloured.colors or []) if row["namespace"] == "composition"]
+    assert comp_colors
+    # Determinism check
+    coloured2 = chosen[0].apply(graph, ctx)
+    assert coloured2.nodes == coloured.nodes and coloured2.colors == coloured.colors

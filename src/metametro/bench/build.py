@@ -41,30 +41,53 @@ class BuildResult:
 
 @dataclass(frozen=True)
 class ClassifierInputs:
-    """Kraken2 and Kaiju paths given to ``build``. ``None`` means not given."""
+    """Kraken2/Kaiju paths and composition parameters given to ``build``. ``None`` means not given."""
 
     kraken_db: Path | None = None
     kraken_output: Path | None = None
     kaiju_db: Path | None = None
     kaiju_output: Path | None = None
+    composition_k: int | None = None
+    composition_n_clusters: int | None = None
 
     def given(self) -> dict[str, Path]:
-        """Return the paths that were given, by ``BuildContext`` field name."""
-        return {name: Path(value) for name, value in vars(self).items() if value is not None}
+        """Return the classifier paths that were given, by ``BuildContext`` field name."""
+        paths = (
+            ("kraken_db", self.kraken_db),
+            ("kraken_output", self.kraken_output),
+            ("kaiju_db", self.kaiju_db),
+            ("kaiju_output", self.kaiju_output),
+        )
+        return {name: Path(value) for name, value in paths if value is not None}
+
+    def composition_params(self) -> dict[str, int]:
+        """Return composition k-mer / cluster parameters that were given."""
+        params: dict[str, int] = {}
+        if self.composition_k is not None:
+            params["composition_k"] = self.composition_k
+        if self.composition_n_clusters is not None:
+            params["composition_n_clusters"] = self.composition_n_clusters
+        return params
 
     def check(self) -> None:
-        """Raise ``ContractError`` for every given path that does not exist."""
-        missing = [
+        """Raise ``ContractError`` for missing paths or invalid composition parameters."""
+        errors = [
             f"{name} (--{name.replace('_', '-')}) does not exist: {path}"
             for name, path in self.given().items()
             if not path.exists()
         ]
-        if missing:
-            raise ContractError(missing)
+        if self.composition_k is not None and self.composition_k < 1:
+            errors.append(f"composition_k (--composition-k) must be >= 1, got {self.composition_k}")
+        if self.composition_n_clusters is not None and self.composition_n_clusters < 2:
+            errors.append(
+                f"composition_n_clusters (--composition-n-clusters) must be >= 2, got {self.composition_n_clusters}"
+            )
+        if errors:
+            raise ContractError(errors)
 
     def context(self, colourings: tuple[str, ...] | None, **found: object) -> BuildContext:
-        """Return a ``BuildContext``. A given path wins over one in ``found``."""
-        return BuildContext(selected=colourings, **{**found, **self.given()})
+        """Return a ``BuildContext``. Given paths and composition parameters win over ``found``."""
+        return BuildContext(selected=colourings, **{**found, **self.given(), **self.composition_params()})
 
 
 def _collect_errors(check: Callable[[], object], errors: list[str]) -> None:
@@ -140,6 +163,8 @@ def build(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    composition_k: int | None = None,
+    composition_n_clusters: int | None = None,
 ) -> BuildResult:
     """Build ``name``.
 
@@ -154,7 +179,7 @@ def build(
     before anything is written.
     """
     spec = resolve(name)
-    classifiers = ClassifierInputs(kraken_db, kraken_output, kaiju_db, kaiju_output)
+    classifiers = ClassifierInputs(kraken_db, kraken_output, kaiju_db, kaiju_output, composition_k, composition_n_clusters)
     classifiers.check()
     destination = Path(outdir) if outdir is not None else default_outdir(spec, root=root)
     if destination.exists() and any(destination.iterdir()):
@@ -181,6 +206,8 @@ def build_all(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    composition_k: int | None = None,
+    composition_n_clusters: int | None = None,
 ) -> list[BuildResult]:
     """Build every registered benchmark.
 
@@ -218,6 +245,8 @@ def build_all(
                 kraken_output=kraken_output,
                 kaiju_db=kaiju_db,
                 kaiju_output=kaiju_output,
+                composition_k=composition_k,
+                composition_n_clusters=composition_n_clusters,
             )
         )
     return results
