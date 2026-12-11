@@ -313,3 +313,38 @@ def test_benchbuild_lists_coverage_colouring(capsys: pytest.CaptureFixture[str])
     assert benchbuild_main(["--list-colourings"]) == 0
     out = capsys.readouterr().out
     assert "coverage\tcoverage\texplicit" in out
+
+
+def test_entropy_colouring_bins_and_preserves_topology(tmp_path: Path) -> None:
+    """``colour_by_entropy`` is registered before ``decaying``, deterministic, and works via ``build()``."""
+    from metametro.bench import build
+    from metametro.contracts.entropy import colour_by_entropy, sequence_entropy
+    from metametro.formats.cfa.io import load_cfa
+    from metametro.formats.cfa.model import CfaGraph
+
+    names = registered_names()
+    assert names.index("entropy") < names.index("decaying")
+    assert sequence_entropy("AAAAAA") == pytest.approx(0.0)
+    assert sequence_entropy("ACGTACGT") == pytest.approx(2.0)
+
+    graph = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ent", "graph_type": "generic"},
+        sequences={"n1": "AAAAAAAA", "n2": "AAAACCCC", "n3": "AAACCCGG", "n4": "ACGTACGT"},
+        nodes=[{"node_id": nid} for nid in ("n1", "n2", "n3", "n4")],
+        edges=[{"edge_id": "e1", "source": "n1", "target": "n2"}],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    coloured = colour_by_entropy(graph, n_bins=4, operation="replace")
+    assert [row["node_id"] for row in coloured.nodes] == ["n1", "n2", "n3", "n4"]
+    assert [row["edge_id"] for row in coloured.edges] == ["e1"]
+    assert coloured.sequences == graph.sequences
+    ent_colors = [row for row in (coloured.colors or []) if row["namespace"] == "entropy"]
+    assert len(ent_colors) == 4
+    coloured2 = colour_by_entropy(graph, n_bins=4, operation="replace")
+    assert coloured2.nodes == coloured.nodes and coloured2.colors == coloured.colors
+
+    res = build("bubble_strain_2", outdir=tmp_path / "ent", colourings=("entropy",))
+    assert "entropy" in res.colourings
+    cfa = load_cfa(res.outdir / "cfa")
+    assert any(row["namespace"] == "entropy" for row in (cfa.colors or []))

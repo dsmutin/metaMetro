@@ -86,6 +86,7 @@ NAMESPACES = {
     "decaying": "decaying",
     "read_accession": "accession",
     "coverage": "coverage",
+    "entropy": "entropy",
 }
 
 
@@ -313,6 +314,16 @@ def _coverage(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
     return colour_by_coverage(graph, operation=_operation(graph))
 
 
+def _entropy_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    return bool(graph.nodes) and all(graph.sequences.get(row["node_id"], "") for row in graph.nodes)
+
+
+def _entropy(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.entropy import colour_by_entropy
+
+    return colour_by_entropy(graph, operation=_operation(graph))
+
+
 def _install_builtins() -> None:
     if "as_built" not in _REGISTRY:
         register("as_built", _as_built, namespace=None)
@@ -334,6 +345,8 @@ def _install_builtins() -> None:
         )
     if "coverage" not in _REGISTRY:
         register("coverage", _coverage, available=_coverage_available, auto=False, namespace="coverage")
+    if "entropy" not in _REGISTRY:
+        register("entropy", _entropy, available=_entropy_available, auto=False, namespace="entropy")
     if "decaying" not in _REGISTRY:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
 
