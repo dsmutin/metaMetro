@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 from metametro.contracts.colouring import paint_namespace
 from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
@@ -56,15 +54,13 @@ def colour_by_coverage(
     if not parsed:
         raise ContractError(["colour_by_coverage requires at least one node with numeric coverage"])
 
-    values = np.array(list(parsed.values()), dtype=np.float64)
-    if n_bins == 1 or float(values.min()) == float(values.max()):
+    unique = sorted(set(parsed.values()))
+    if n_bins == 1 or len(unique) == 1:
         node_bins = {node_id: "bin_0" for node_id in parsed}
     else:
-        raw_edges = np.quantile(values, np.linspace(0.0, 1.0, n_bins + 1))
-        cuts = sorted({float(edge) for edge in raw_edges[1:-1]})
-        raw_idx = {node_id: int(np.searchsorted(cuts, value, side="left")) for node_id, value in parsed.items()}
-        remap = {old: dense for dense, old in enumerate(sorted(set(raw_idx.values())))}
-        node_bins = {node_id: f"bin_{remap[idx]}" for node_id, idx in raw_idx.items()}
+        m = min(n_bins, len(unique))
+        rank_of = {val: idx for idx, val in enumerate(unique)}
+        node_bins = {node_id: f"bin_{(rank_of[value] * m) // len(unique)}" for node_id, value in parsed.items()}
 
     node_values = {row["node_id"]: ([node_bins[row["node_id"]]] if row["node_id"] in node_bins else []) for row in cfa.nodes}
     edge_values: dict[str, list[str]] = {}

@@ -535,37 +535,49 @@ def test_composition_params_identity_manifest_and_build_all_mismatch(tmp_path: P
 
 
 def test_quantile_ties_at_minimum_for_entropy_and_coverage() -> None:
-    """Ties at minimum ([0, 0, 2] with n_bins=2) split cleanly into bin_0 and bin_1 (E1)."""
+    """Both min-ties and max-ties split cleanly into contiguous bins for entropy and coverage (E1, G4)."""
     from metametro.contracts.coverage import colour_by_coverage
     from metametro.contracts.entropy import colour_by_entropy
     from metametro.formats.cfa.model import CfaGraph
     from metametro.formats.cfa.validator import parse_color_set
 
-    ent_g = CfaGraph(
-        metadata={"schema_version": "1.0", "graph_id": "ent_min", "graph_type": "generic"},
-        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "ACGT"},
-        nodes=[{"node_id": "n1"}, {"node_id": "n2"}, {"node_id": "n3"}],
-        edges=[],
-        node_header=["node_id"],
-        edge_header=["edge_id", "source", "target"],
-    )
-    ec = colour_by_entropy(ent_g, n_bins=2, operation="replace")
-    eid = {int(r["color_id"]): r["value"] for r in (ec.colors or []) if r["namespace"] == "entropy"}
-    ebins = {r["node_id"]: [eid[c] for c in parse_color_set(r.get("color_set", "")) if c in eid] for r in ec.nodes}
-    assert ebins == {"n1": ["bin_0"], "n2": ["bin_0"], "n3": ["bin_1"]}
+    def _bins(graph: CfaGraph, ns: str) -> list[str]:
+        id_map = {int(r["color_id"]): r["value"] for r in (graph.colors or []) if r["namespace"] == ns}
+        return [id_map[parse_color_set(r["color_set"])[0]] for r in graph.nodes]
 
-    cov_g = CfaGraph(
-        metadata={"schema_version": "1.0", "graph_id": "cov_min", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
-        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "ACGT"},
-        nodes=[{"node_id": "n1", "coverage": "0"}, {"node_id": "n2", "coverage": "0"}, {"node_id": "n3", "coverage": "2"}],
-        edges=[],
-        node_header=["node_id", "coverage"],
-        edge_header=["edge_id", "source", "target"],
-    )
-    cc = colour_by_coverage(cov_g, n_bins=2, operation="replace")
-    cid = {int(r["color_id"]): r["value"] for r in (cc.colors or []) if r["namespace"] == "coverage"}
-    cbins = {r["node_id"]: [cid[c] for c in parse_color_set(r.get("color_set", "")) if c in cid] for r in cc.nodes}
-    assert cbins == {"n1": ["bin_0"], "n2": ["bin_0"], "n3": ["bin_1"]}
+    # Entropy cases: AAAA -> 0.0 bits, ACGT -> 2.0 bits
+    for seqs, nb, expected in [
+        (["AAAA", "AAAA", "ACGT"], 2, ["bin_0", "bin_0", "bin_1"]),
+        (["AAAA"] * 6 + ["ACGT"], 4, ["bin_0"] * 6 + ["bin_1"]),
+        (["AAAA", "ACGT", "ACGT"], 2, ["bin_0", "bin_1", "bin_1"]),
+        (["AAAA"] + ["ACGT"] * 4, 4, ["bin_0"] + ["bin_1"] * 4),
+    ]:
+        g = CfaGraph(
+            metadata={"schema_version": "1.0", "graph_id": "ent_ties", "graph_type": "generic"},
+            sequences={f"n{i}": s for i, s in enumerate(seqs)},
+            nodes=[{"node_id": f"n{i}"} for i in range(len(seqs))],
+            edges=[],
+            node_header=["node_id"],
+            edge_header=["edge_id", "source", "target"],
+        )
+        assert _bins(colour_by_entropy(g, n_bins=nb, operation="replace"), "entropy") == expected
+
+    # Coverage cases: min-ties and max-ties
+    for covs, nb, expected in [
+        ([0, 0, 2], 2, ["bin_0", "bin_0", "bin_1"]),
+        ([0, 0, 0, 0, 0, 0, 1], 4, ["bin_0"] * 6 + ["bin_1"]),
+        ([0, 2, 2], 2, ["bin_0", "bin_1", "bin_1"]),
+        ([0, 2, 2, 2, 2], 4, ["bin_0"] + ["bin_1"] * 4),
+    ]:
+        g = CfaGraph(
+            metadata={"schema_version": "1.0", "graph_id": "cov_ties", "graph_type": "repeat", "features": {"node": {"coverage": "float"}, "edge": {}}},
+            sequences={f"n{i}": "ACGT" for i in range(len(covs))},
+            nodes=[{"node_id": f"n{i}", "coverage": str(v)} for i, v in enumerate(covs)],
+            edges=[],
+            node_header=["node_id", "coverage"],
+            edge_header=["edge_id", "source", "target"],
+        )
+        assert _bins(colour_by_coverage(g, n_bins=nb, operation="replace"), "coverage") == expected
 
 
 def test_registry_order_enforced_and_edge_colouring_cli_config(tmp_path: Path) -> None:
