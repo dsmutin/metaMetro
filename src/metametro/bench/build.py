@@ -110,25 +110,31 @@ def check_ready(
     *,
     gtfs: Path | None = None,
     root: Path | None = None,
+    kraken_db: Path | None = None,
+    kraken_output: Path | None = None,
 ) -> list[str]:
-    """Return every missing prerequisite for building ``name`` with ``execute=True``.
+    """Return missing prerequisites for building ``name`` with ``execute=True``.
 
     Checks pinned genomes (including the ``metametro benchfetch`` command),
-    required external programs, pins, parent FASTA/reports for child community
-    benches, and ``--gtfs`` for ``spb_ground_transit`` in one pass. Returns an
-    empty list when the benchmark is ready to build.
+    required external programs, pins, parent/classifier-DB FASTA and reports
+    for child community benches, and ``--gtfs`` for ``spb_ground_transit`` in
+    one pass. Resolves ``repo_root()`` only for benchmarks that need repo files
+    so installed packages can build ``inprocess``, ``roxel``, and
+    ``spb_ground_transit`` with ``--outdir`` outside a checkout.
     """
     spec = resolve(name)
-    base = Path(root) if root is not None else repo_root()
     missing: list[str] = []
     if spec.kind == "inprocess":
         return missing
     if spec.kind == "community":
-        _collect_errors(
-            lambda: require_programs(spec, ("datasets", "samovar", "megahit", "megahit_toolkit")),
-            missing,
+        programs = (
+            ("samovar", "megahit", "megahit_toolkit")
+            if spec.parent
+            else ("datasets", "samovar", "megahit", "megahit_toolkit")
         )
+        _collect_errors(lambda: require_programs(spec, programs), missing)
         if spec.parent:
+            base = Path(root) if root is not None else repo_root()
             _collect_errors(lambda: _require_parent_fasta(spec, base), missing)
         return missing
     if spec.kind == "external":
@@ -136,6 +142,7 @@ def check_ready(
             from metametro.bench import genomes as genomes_module
             from metametro.bench.kraken_pin import kraken_pin
 
+            base = Path(root) if root is not None else repo_root()
             _collect_errors(
                 lambda: genomes_module.check_genomes(spec.name, base / "data" / "raw" / "genomes"),
                 missing,
@@ -144,7 +151,8 @@ def check_ready(
                 lambda: require_programs(spec, ("samovar", "megahit", "megahit_toolkit")),
                 missing,
             )
-            _collect_errors(lambda: kraken_pin(spec.name), missing)
+            if kraken_db is None and kraken_output is None:
+                _collect_errors(lambda: kraken_pin(spec.name), missing)
             return missing
         if spec.name == "roxel":
             _collect_errors(lambda: require_programs(spec, ("Rscript",)), missing)
@@ -356,6 +364,14 @@ def _community(
     execute: bool,
     requested: str,
 ) -> BuildResult:
+    if execute:
+        missing = check_ready(
+            spec.name,
+            kraken_db=classifiers.kraken_db,
+            kraken_output=classifiers.kraken_output,
+        )
+        if missing:
+            raise ContractError(missing)
     write_community_contract(spec, destination)
     if not execute:
         digest = contract_identity(destination)
@@ -372,9 +388,6 @@ def _community(
         return BuildResult(
             spec=spec, outdir=destination, identity=digest, colourings=(), status="contract"
         )
-    missing = check_ready(spec.name)
-    if missing:
-        raise ContractError(missing)
     graph = _assemble_community(spec, destination)
     from metametro.bench.data.universal import ncbi_pipeline as pipe
 
@@ -510,12 +523,27 @@ def assembly_report_path(spec: BenchSpec, root: Path) -> Path:
 
 
 def _require_parent_fasta(spec: BenchSpec, root: Path) -> None:
-    rows = load_pairs(root / "src" / "metametro" / "bench" / "data" / "pins" / spec.name / "accessions.tsv")
+    pins_root = root / "src" / "metametro" / "bench" / "data" / "pins"
+    pin_names: list[str] = [spec.name]
+    ancestor = spec
+    while ancestor.parent:
+        ancestor = resolve(ancestor.parent)
+        if ancestor.name not in pin_names:
+            pin_names.append(ancestor.name)
+    seen_acc: set[str] = set()
     missing = []
-    for row in rows:
-        path = root / "data" / "raw" / "fasta" / f"{row['accession']}.fna"
-        if not path.is_file() or path.stat().st_size == 0:
-            missing.append(row["accession"])
+    for pin_name in pin_names:
+        pin_file = pins_root / pin_name / "accessions.tsv"
+        if not pin_file.is_file():
+            continue
+        for row in load_pairs(pin_file):
+            acc = row["accession"]
+            if acc in seen_acc:
+                continue
+            seen_acc.add(acc)
+            path = root / "data" / "raw" / "fasta" / f"{acc}.fna"
+            if not path.is_file() or path.stat().st_size == 0:
+                missing.append(acc)
     if missing:
         shown = ", ".join(missing[:8])
         if len(missing) > 8:
@@ -537,7 +565,7 @@ def _external(
     requested: str,
 ) -> BuildResult:
     if execute:
-        missing = check_ready(spec.name, gtfs=gtfs)
+        missing = check_ready(spec.name, gtfs=gtfs, kraken_db=classifiers.kraken_db, kraken_output=classifiers.kraken_output)
         if missing:
             raise ContractError(missing)
     write_external_contract(spec, destination)
