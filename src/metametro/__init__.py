@@ -6,9 +6,13 @@ from pathlib import Path
 
 
 def _version() -> str:
-    """Return the package version from the repository VERSION file."""
+    """Return the package version from the repository VERSION file or package metadata."""
     path = Path(__file__).resolve().parents[2] / "VERSION"
-    return path.read_text(encoding="utf-8").strip()
+    if path.is_file():
+        return path.read_text(encoding="utf-8").strip()
+    from importlib.metadata import version
+
+    return version("metametro")
 
 
 __version__ = _version()

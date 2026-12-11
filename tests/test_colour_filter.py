@@ -111,3 +111,14 @@ def test_missing_namespace_is_an_error_and_present_taxon_filters() -> None:
     assert {row["color_id"] for row in filtered.colors or []} == {row["color_id"] for row in raw.colors or []}
     cdbg = filter_colours(cfa_to_cdbg(raw), namespaces=("taxon",))
     assert {row["namespace"] for row in cdbg.colors or []} == {"taxon"}
+
+
+def test_filter_colours_keeps_entropy_namespace(tmp_path: Path) -> None:
+    """``filter_colours`` isolates the ``entropy`` namespace on a built benchmark."""
+    from metametro.bench import build
+    from metametro.formats.cfa.io import load_cfa
+
+    res = build("bubble_strain_2", outdir=tmp_path / "ent_f", colourings=("composition_kmeans", "entropy"))
+    cfa = load_cfa(res.outdir / "cfa")
+    filtered = filter_colours(cfa, namespaces=("entropy",))
+    assert {row["namespace"] for row in (filtered.colors or [])} == {"entropy"}

@@ -1,6 +1,6 @@
 """Benchmark construction and scoring."""
 
-from metametro.bench.build import BuildResult, build
+from metametro.bench.build import BuildResult, build, check_ready
 from metametro.bench.ground_truth import (
     GoldBubble,
     GoldLabels,
@@ -27,6 +27,7 @@ __all__ = [
     "build",
     "canonical_gold",
     "canonical_identity",
+    "check_ready",
     "list_specs",
     "load_bench_cdbg",
     "load_bench_cfa",
