@@ -72,3 +72,56 @@ def contract_identity(path: Path) -> str:
 def write_identity(path: Path, digest: str) -> None:
     """Write ``identity.sha256`` as ``<digest>  identity``."""
     path.write_text(f"{digest}  identity\n", encoding="utf-8")
+
+
+def _resolve_git_dir(root: Path) -> Path | None:
+    dot_git = root / ".git"
+    if dot_git.is_dir():
+        return dot_git
+    if dot_git.is_file():
+        line = dot_git.read_text(encoding="utf-8").strip()
+        if line.startswith("gitdir:"):
+            target = Path(line.split(":", 1)[1].strip())
+            return target if target.is_absolute() else (root / target).resolve()
+    return None
+
+
+def _is_sha40(value: str) -> bool:
+    return len(value) == 40 and all(ch in "0123456789abcdefABCDEF" for ch in value)
+
+
+def metametro_commit() -> str | None:
+    """Return the 40-char git HEAD SHA of the MetaMetro checkout, or ``None`` outside git."""
+    git_dir = _resolve_git_dir(Path(__file__).resolve().parents[3])
+    if git_dir is None:
+        return None
+    head_path = git_dir / "HEAD"
+    if not head_path.is_file():
+        return None
+    head = head_path.read_text(encoding="utf-8").strip()
+    if _is_sha40(head):
+        return head.lower()
+    if not head.startswith("ref:"):
+        return None
+    ref = head.split(":", 1)[1].strip()
+    search_dirs = [git_dir]
+    commondir = git_dir / "commondir"
+    if commondir.is_file():
+        common = Path(commondir.read_text(encoding="utf-8").strip())
+        search_dirs.append(common if common.is_absolute() else (git_dir / common).resolve())
+    for base in search_dirs:
+        ref_file = base / ref
+        if ref_file.is_file():
+            sha = ref_file.read_text(encoding="utf-8").strip()
+            if _is_sha40(sha):
+                return sha.lower()
+        packed = base / "packed-refs"
+        if packed.is_file():
+            for raw in packed.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith(("#", "^")):
+                    continue
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == ref and _is_sha40(parts[0]):
+                    return parts[0].lower()
+    return None

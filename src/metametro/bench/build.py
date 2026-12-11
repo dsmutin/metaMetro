@@ -16,7 +16,8 @@ from metametro.bench.data.universal.catalog import (
     write_external_contract,
 )
 from metametro.bench.data.universal.community import highest_megahit_contigs, load_pairs
-from metametro.bench.identity import contract_identity, write_identity
+import metametro
+from metametro.bench.identity import contract_identity, metametro_commit, write_identity
 from metametro.bench.materialize import Materialized, materialize
 from metametro.bench.paths import default_outdir, repo_root
 from metametro.bench.registry import PREPARE, resolve
@@ -167,6 +168,7 @@ def _finish_manifest(
     status: str,
     identity: str,
     colourings: tuple[str, ...],
+    colourings_requested: tuple[str, ...] | None = None,
     requested: str,
     tools: dict[str, str] | None = None,
 ) -> None:
@@ -176,6 +178,9 @@ def _finish_manifest(
         "properties": spec.properties,
         "status": status,
         "colourings": list(colourings),
+        "colourings_requested": None if colourings_requested is None else list(colourings_requested),
+        "metametro_version": metametro.__version__,
+        "metametro_commit": metametro_commit(),
         "identity": identity,
         "scoring": list(spec.scoring),
         "gold_namespaces": list(spec.gold_namespaces),
@@ -210,6 +215,7 @@ def _inprocess(
         status="built",
         identity=made.identity,
         colourings=made.colourings,
+        colourings_requested=colourings,
         requested=requested,
     )
     return BuildResult(
@@ -240,6 +246,7 @@ def _community(
             status="contract",
             identity=digest,
             colourings=(),
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -258,6 +265,7 @@ def _community(
         status="built",
         identity=made.identity,
         colourings=made.colourings,
+        colourings_requested=colourings,
         requested=requested,
         tools=tools,
     )
@@ -421,6 +429,7 @@ def _external(
             status="contract",
             identity=digest,
             colourings=(),
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -494,6 +503,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -516,6 +526,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -547,6 +558,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
