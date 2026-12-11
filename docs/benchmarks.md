@@ -255,3 +255,8 @@ The build writes the node FASTA to `work/classifier/nodes.fna` and uses the pin 
 
 Beside the output, `taxdump/` holds a trimmed NCBI taxonomy cut from the `nodes.dmp` and `names.dmp` of `k2_viral_20261022`: the full lineage to root (taxid 1) of every taxid in `nodes.kraken` (called and k-mer taxids) and of the five gold species and record taxids in `genomes.tsv`, 80 taxids in all. `nodes.dmp` lines are copied unchanged (6502 bytes, SHA-256 `a8b78ec65106d50031d974f6620689e8f2132d45ab814b24b7f47b51cdf2a920`); `names.dmp` keeps the scientific name of each taxid (4138 bytes, SHA-256 `699c2d82c23d277454245088d8b0e21ffe62e5c886aa57076218605d5992131c`). `kraken2.yaml` records both hashes and the source under `taxdump`. `metametro.bench.kraken_pin.pinned_taxdump(name)` returns the directory (also `kraken_pin(name)[1]["taxdump"]["dir"]`) after checking both hashes, so a resolver can set `TAXDUMP` to it without the index.
 
+
+
+## Readiness check
+
+`metametro.bench.check_ready(name, *, gtfs=None, root=None) -> list[str]` returns every missing prerequisite for building `name` with `execute=True` in one call: missing or changed pinned genomes (with the `metametro benchfetch <name>` command), missing external programs on `PATH`, broken pins, missing parent FASTA/reports for child community benchmarks, and `--gtfs` for `spb_ground_transit`. `metametro benchbuild` / `build(..., execute=True)` uses the same check and raises `ContractError` with that list when anything is missing.

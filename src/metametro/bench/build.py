@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,6 +65,67 @@ class ClassifierInputs:
     def context(self, colourings: tuple[str, ...] | None, **found: object) -> BuildContext:
         """Return a ``BuildContext``. A given path wins over one in ``found``."""
         return BuildContext(selected=colourings, **{**found, **self.given()})
+
+
+def _collect_errors(check: Callable[[], object], errors: list[str]) -> None:
+    try:
+        check()
+    except ContractError as exc:
+        errors.extend(exc.errors)
+
+
+def check_ready(
+    name: str,
+    *,
+    gtfs: Path | None = None,
+    root: Path | None = None,
+) -> list[str]:
+    """Return every missing prerequisite for building ``name`` with ``execute=True``.
+
+    Checks pinned genomes (including the ``metametro benchfetch`` command),
+    required external programs, pins, parent FASTA/reports for child community
+    benches, and ``--gtfs`` for ``spb_ground_transit`` in one pass. Returns an
+    empty list when the benchmark is ready to build.
+    """
+    spec = resolve(name)
+    base = Path(root) if root is not None else repo_root()
+    missing: list[str] = []
+    if spec.kind == "inprocess":
+        return missing
+    if spec.kind == "community":
+        _collect_errors(
+            lambda: require_programs(spec, ("datasets", "samovar", "megahit", "megahit_toolkit")),
+            missing,
+        )
+        if spec.parent:
+            _collect_errors(lambda: _require_parent_fasta(spec, base), missing)
+        return missing
+    if spec.kind == "external":
+        if spec.name.startswith("phage_species_5"):
+            from metametro.bench import genomes as genomes_module
+            from metametro.bench.kraken_pin import kraken_pin
+
+            _collect_errors(
+                lambda: genomes_module.check_genomes(spec.name, base / "data" / "raw" / "genomes"),
+                missing,
+            )
+            _collect_errors(
+                lambda: require_programs(spec, ("samovar", "megahit", "megahit_toolkit")),
+                missing,
+            )
+            _collect_errors(lambda: kraken_pin(spec.name), missing)
+            return missing
+        if spec.name == "roxel":
+            _collect_errors(lambda: require_programs(spec, ("Rscript",)), missing)
+            return missing
+        if spec.name == "spb_ground_transit":
+            if gtfs is None or not Path(gtfs).is_file():
+                missing.append("spb_ground_transit needs an existing GTFS zip passed as --gtfs")
+            return missing
+        missing.append(f"no executor for {spec.name}")
+        return missing
+    missing.append(f"unknown benchmark kind {spec.kind}")
+    return missing
 
 
 def build(
@@ -252,7 +314,9 @@ def _community(
         return BuildResult(
             spec=spec, outdir=destination, identity=digest, colourings=(), status="contract"
         )
-    require_programs(spec, ("datasets", "samovar", "megahit", "megahit_toolkit"))
+    missing = check_ready(spec.name)
+    if missing:
+        raise ContractError(missing)
     graph = _assemble_community(spec, destination)
     from metametro.bench.data.universal import ncbi_pipeline as pipe
 
@@ -414,11 +478,10 @@ def _external(
     gtfs: Path | None,
     requested: str,
 ) -> BuildResult:
-    if execute and spec.name.startswith("phage_species_5"):
-        from metametro.bench.genomes import check_genomes
-
-        check_genomes(spec.name, repo_root() / "data" / "raw" / "genomes")
-        require_programs(spec, ("samovar", "megahit", "megahit_toolkit"))
+    if execute:
+        missing = check_ready(spec.name, gtfs=gtfs)
+        if missing:
+            raise ContractError(missing)
     write_external_contract(spec, destination)
     if not execute:
         digest = contract_identity(destination)
