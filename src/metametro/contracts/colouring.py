@@ -11,7 +11,8 @@ edge density. Existing colours are combined only through an explicit
 
 from __future__ import annotations
 
-from typing import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
@@ -408,3 +409,200 @@ def colour_by_reads(
         operation=operation,
         values=list(samples),
     )
+
+
+VALUE_KINDS = ("categorical", "discrete", "weighted")
+SPLIT_POLICIES = ("copy", "proportional")
+
+
+@dataclass(frozen=True)
+class ColouringPolicy:
+    """Type and split/merge contract for a colouring namespace.
+
+    ``value_kind`` declares whether values are ``categorical``, ``discrete``,
+    or ``weighted`` (continuous). ``split`` declares how a value behaves when
+    a node or bubble is split (``copy`` or ``proportional``). ``merge_parallel``
+    and ``merge_adjacent`` name merge strategies registered in the merge
+    strategy registry (external callers may register custom strategies such as
+    Bayesian combiners and pass them via ``strategy=`` or a custom policy).
+    """
+
+    value_kind: str
+    split: str
+    merge_parallel: str
+    merge_adjacent: str
+
+    def __post_init__(self) -> None:
+        errors: list[str] = []
+        if self.value_kind not in VALUE_KINDS:
+            errors.append(f"unknown value_kind: {self.value_kind!r}")
+        if self.split not in SPLIT_POLICIES:
+            errors.append(f"unknown split policy: {self.split!r}")
+        if not self.merge_parallel or not isinstance(self.merge_parallel, str):
+            errors.append("merge_parallel must be a non-empty strategy name")
+        if not self.merge_adjacent or not isinstance(self.merge_adjacent, str):
+            errors.append("merge_adjacent must be a non-empty strategy name")
+        if errors:
+            raise ContractError(errors)
+
+
+CATEGORICAL_POLICY = ColouringPolicy(
+    value_kind="categorical",
+    split="copy",
+    merge_parallel="union",
+    merge_adjacent="union",
+)
+DISCRETE_POLICY = ColouringPolicy(
+    value_kind="discrete",
+    split="copy",
+    merge_parallel="union",
+    merge_adjacent="union",
+)
+WEIGHTED_POLICY = ColouringPolicy(
+    value_kind="weighted",
+    split="proportional",
+    merge_parallel="sum",
+    merge_adjacent="length_weighted_mean",
+)
+
+NAMESPACE_POLICIES: dict[str, ColouringPolicy] = {
+    "taxon": CATEGORICAL_POLICY,
+    "sample": CATEGORICAL_POLICY,
+    "composition": DISCRETE_POLICY,
+    "kraken2": CATEGORICAL_POLICY,
+    "kaiju": CATEGORICAL_POLICY,
+    "decaying": WEIGHTED_POLICY,
+    "accession": CATEGORICAL_POLICY,
+    "coverage": WEIGHTED_POLICY,
+}
+
+
+def namespace_policy(namespace: str) -> ColouringPolicy:
+    """Return the ``ColouringPolicy`` for ``namespace`` (defaults to ``CATEGORICAL_POLICY``)."""
+    if not namespace or not isinstance(namespace, str):
+        raise ContractError(["namespace must be a non-empty string"])
+    return NAMESPACE_POLICIES.get(namespace, CATEGORICAL_POLICY)
+
+
+MergeFn = Callable[[Sequence[Any], Sequence[float] | None], Any]
+
+
+def _merge_union(values: Sequence[Any], _weights: Sequence[float] | None = None) -> list[Any]:
+    items: set[Any] = set()
+    for value in values:
+        if isinstance(value, (set, frozenset, list, tuple)):
+            items.update(value)
+        elif value is not None:
+            items.add(value)
+    return sorted(items)
+
+
+def _merge_sum(values: Sequence[Any], _weights: Sequence[float] | None = None) -> float:
+    return float(sum(float(v) for v in values))
+
+
+def _merge_length_weighted_mean(values: Sequence[Any], weights: Sequence[float] | None = None) -> float:
+    nums = [float(v) for v in values]
+    if not nums:
+        return 0.0
+    if weights is None:
+        return float(sum(nums) / len(nums))
+    if len(weights) != len(nums):
+        raise ContractError(["length_weighted_mean requires weights of the same length as values"])
+    w = [float(x) for x in weights]
+    if any(x < 0 for x in w):
+        raise ContractError(["length_weighted_mean weights must be non-negative"])
+    total = sum(w)
+    if total <= 0:
+        return float(sum(nums) / len(nums))
+    return float(sum(v * wt for v, wt in zip(nums, w)) / total)
+
+
+_MERGE_STRATEGIES: dict[str, MergeFn] = {
+    "union": _merge_union,
+    "sum": _merge_sum,
+    "length_weighted_mean": _merge_length_weighted_mean,
+}
+_BUILTIN_MERGE_STRATEGIES = frozenset(_MERGE_STRATEGIES)
+
+
+def register_merge_strategy(name: str, fn: MergeFn) -> None:
+    """Register a pluggable merge strategy by ``name``."""
+    if not name or any(ch.isspace() for ch in name):
+        raise ContractError([f"merge strategy name must be a non-empty token, got {name!r}"])
+    _MERGE_STRATEGIES[name] = fn
+
+
+def unregister_merge_strategy(name: str) -> None:
+    """Remove a custom merge strategy. Built-in strategies cannot be removed."""
+    if name in _BUILTIN_MERGE_STRATEGIES:
+        raise ContractError([f"cannot unregister built-in merge strategy: {name}"])
+    _MERGE_STRATEGIES.pop(name, None)
+
+
+def get_merge_strategy(name: str) -> MergeFn:
+    """Look up a registered merge strategy by ``name``."""
+    if name not in _MERGE_STRATEGIES:
+        raise ContractError([f"unknown merge strategy: {name}"])
+    return _MERGE_STRATEGIES[name]
+
+
+def merge_strategies() -> tuple[str, ...]:
+    """Return registered merge strategy names in sorted order."""
+    return tuple(sorted(_MERGE_STRATEGIES))
+
+
+def apply_split(
+    policy: ColouringPolicy,
+    value: Any,
+    *,
+    parts: int = 2,
+    fractions: Sequence[float] | None = None,
+) -> list[Any]:
+    """Split ``value`` according to ``policy.split`` (``copy`` or ``proportional``)."""
+    if fractions is not None:
+        fracs = [float(f) for f in fractions]
+        if not fracs or any(f < 0 for f in fracs) or sum(fracs) <= 0:
+            raise ContractError(["fractions must be non-empty, non-negative, and sum to > 0"])
+        total = sum(fracs)
+        norm = [f / total for f in fracs]
+    else:
+        if parts < 1:
+            raise ContractError([f"parts must be >= 1, got {parts}"])
+        norm = [1.0 / parts] * parts
+
+    if policy.split == "copy":
+        out: list[Any] = []
+        for _ in norm:
+            if isinstance(value, list):
+                out.append(list(value))
+            elif isinstance(value, set):
+                out.append(set(value))
+            elif isinstance(value, dict):
+                out.append(dict(value))
+            else:
+                out.append(value)
+        return out
+    # proportional
+    num = float(value)
+    return [num * f for f in norm]
+
+
+def apply_merge(
+    policy: ColouringPolicy,
+    values: Sequence[Any],
+    *,
+    mode: str = "parallel",
+    weights: Sequence[float] | None = None,
+    strategy: str | None = None,
+) -> Any:
+    """Merge ``values`` using ``policy`` (or an explicit pluggable ``strategy``).
+
+    ``mode`` selects ``policy.merge_parallel`` (``"parallel"``) or
+    ``policy.merge_adjacent`` (``"adjacent"``).
+    """
+    if mode not in {"parallel", "adjacent"}:
+        raise ContractError([f"unknown merge mode: {mode!r}; expected 'parallel' or 'adjacent'"])
+    chosen = strategy if strategy is not None else (policy.merge_parallel if mode == "parallel" else policy.merge_adjacent)
+    fn = get_merge_strategy(chosen)
+    return fn(values, weights)

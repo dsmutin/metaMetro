@@ -21,6 +21,8 @@ Namespaces:
 
 from __future__ import annotations
 
+from metametro.contracts.colouring import ColouringPolicy, namespace_policy
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -70,6 +72,7 @@ class Colouring:
     available: Callable[[CfaGraph, BuildContext], bool]
     auto: bool = True
     namespace: str | None = None
+    policy: ColouringPolicy | None = None
 
 
 _REGISTRY: dict[str, Colouring] = {}
@@ -92,12 +95,14 @@ def register(
     available: Callable[[CfaGraph, BuildContext], bool] | None = None,
     auto: bool = True,
     namespace: str | None = None,
+    policy: ColouringPolicy | None = None,
 ) -> None:
     """Register ``name``. Registering the same name again replaces the colouring."""
     if not name or any(char.isspace() for char in name):
         raise ValueError(f"colouring name must be a non-empty token, got {name!r}")
     ready = available if available is not None else (lambda _graph, _ctx: True)
-    _REGISTRY[name] = Colouring(name=name, apply=apply, available=ready, auto=auto, namespace=namespace)
+    resolved_policy = policy if policy is not None else (namespace_policy(namespace) if namespace is not None else None)
+    _REGISTRY[name] = Colouring(name=name, apply=apply, available=ready, auto=auto, namespace=namespace, policy=resolved_policy)
 
 
 def unregister(name: str) -> None:
