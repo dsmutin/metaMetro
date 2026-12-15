@@ -158,7 +158,7 @@ Include:
 
 Return failure to the calling skill.
 
-Prefer path: `docs/debug-report.md`. Template: [debug-report-template.md](debug-report-template.md).
+Prefer path: `docs/debug-report.md`.
 
 Also generate `debug-report.md` (or update it) when recovery is classified Unsafe or Impossible before any repair attempt, so the caller has a clear handoff.
 
@@ -195,8 +195,5 @@ Do not invoke `@do` or schedule other TODO tasks. Return control to the calling 
 
 ## Artifact registration
 
-If `.cursor/rules/artifact-registry.mdc` is installed: register generated artifacts in `docs/artifact-registry.md` per [artifact-registry-template.md](../_shared/artifact-registry-template.md). If that rule is absent, do not create a registry and do not treat a missing registry as an error.
+If `.cursor/rules/artifact-registry.mdc` is installed: register generated artifacts in `docs/artifact-registry.md` using that rule's format. If that rule is absent, do not create a registry and do not treat a missing registry as an error.
 
-## Additional resources
-
-- Report template: [debug-report-template.md](debug-report-template.md)

@@ -52,8 +52,11 @@ def check_identity(bench_dir: Path) -> int:
 # identity.sha256 of the phage_10 build that ``metamalevich solve`` makes, by the
 # colourings it applied. A solve that builds with colourings=None must give the
 # canonical identity; older metaMalevich solves build with SOLVE_COLOURINGS.
+# Selected colourings run in registry order (since 0.30.6), so the solve that
+# selects kraken2, composition_kmeans and decaying applies and reports them as
+# composition_kmeans, kraken2, decaying, and its build identity changed with it.
 SOLVE_IDENTITIES = {
-    ("kraken2", "composition_kmeans", "decaying"): "91ddcb0f98f1c57ce093f7b53a4667addd5a267abe591acce60945df8e1a5184",
+    ("composition_kmeans", "kraken2", "decaying"): "61b79c355460f7f69fd0b7966190039412f2576d4f4e3a6b899870e18f4b4b61",
 }
 
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +18,8 @@ from metametro.bench.data.universal.catalog import (
     write_external_contract,
 )
 from metametro.bench.data.universal.community import highest_megahit_contigs, load_pairs
-from metametro.bench.identity import contract_identity, write_identity
+import metametro
+from metametro.bench.identity import contract_identity, metametro_commit, write_identity
 from metametro.bench.materialize import Materialized, materialize
 from metametro.bench.paths import default_outdir, repo_root
 from metametro.bench.registry import PREPARE, resolve
@@ -39,30 +42,146 @@ class BuildResult:
 
 @dataclass(frozen=True)
 class ClassifierInputs:
-    """Kraken2 and Kaiju paths given to ``build``. ``None`` means not given."""
+    """Kraken2/Kaiju paths and composition parameters given to ``build``. ``None`` means not given."""
 
     kraken_db: Path | None = None
     kraken_output: Path | None = None
     kaiju_db: Path | None = None
     kaiju_output: Path | None = None
+    composition_k: int | None = None
+    composition_n_clusters: int | None = None
+    edge_colouring_mode: str | None = None
+    edge_colouring_threshold: float | None = None
 
     def given(self) -> dict[str, Path]:
-        """Return the paths that were given, by ``BuildContext`` field name."""
-        return {name: Path(value) for name, value in vars(self).items() if value is not None}
+        """Return the classifier paths that were given, by ``BuildContext`` field name."""
+        paths = (
+            ("kraken_db", self.kraken_db),
+            ("kraken_output", self.kraken_output),
+            ("kaiju_db", self.kaiju_db),
+            ("kaiju_output", self.kaiju_output),
+        )
+        return {name: Path(value) for name, value in paths if value is not None}
+
+    def composition_params(self) -> dict[str, int]:
+        """Return composition k-mer / cluster parameters that were given."""
+        params: dict[str, int] = {}
+        if self.composition_k is not None:
+            params["composition_k"] = self.composition_k
+        if self.composition_n_clusters is not None:
+            params["composition_n_clusters"] = self.composition_n_clusters
+        if self.edge_colouring_mode is not None:
+            params["edge_colouring_mode"] = self.edge_colouring_mode
+        if self.edge_colouring_threshold is not None:
+            params["edge_colouring_threshold"] = self.edge_colouring_threshold
+        return params
 
     def check(self) -> None:
-        """Raise ``ContractError`` for every given path that does not exist."""
-        missing = [
+        """Raise ``ContractError`` for missing paths or invalid composition parameters."""
+        errors = [
             f"{name} (--{name.replace('_', '-')}) does not exist: {path}"
             for name, path in self.given().items()
             if not path.exists()
         ]
-        if missing:
-            raise ContractError(missing)
+        if self.composition_k is not None:
+            if isinstance(self.composition_k, bool) or not isinstance(self.composition_k, int):
+                errors.append(f"composition_k (--composition-k) must be an integer, got {self.composition_k!r}")
+            elif not (1 <= self.composition_k <= 6):
+                errors.append(f"composition_k (--composition-k) must be between 1 and 6, got {self.composition_k}")
+        if self.composition_n_clusters is not None:
+            if isinstance(self.composition_n_clusters, bool) or not isinstance(self.composition_n_clusters, int):
+                errors.append(
+                    f"composition_n_clusters (--composition-n-clusters) must be an integer, got {self.composition_n_clusters!r}"
+                )
+            elif self.composition_n_clusters < 2:
+                errors.append(
+                    f"composition_n_clusters (--composition-n-clusters) must be >= 2, got {self.composition_n_clusters}"
+                )
+        if self.edge_colouring_mode is not None and self.edge_colouring_mode not in {"average", "intersection"}:
+            errors.append(
+                f"edge_colouring_mode (--edge-colouring-mode) must be 'average' or 'intersection', got {self.edge_colouring_mode!r}"
+            )
+        if self.edge_colouring_threshold is not None:
+            t = self.edge_colouring_threshold
+            if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or not (0.0 < float(t) <= 1.0):
+                errors.append(
+                    f"edge_colouring_threshold (--edge-colouring-threshold) must be in (0, 1], got {t!r}"
+                )
+        if errors:
+            raise ContractError(errors)
 
     def context(self, colourings: tuple[str, ...] | None, **found: object) -> BuildContext:
-        """Return a ``BuildContext``. A given path wins over one in ``found``."""
-        return BuildContext(selected=colourings, **{**found, **self.given()})
+        """Return a ``BuildContext``. Given paths and composition parameters win over ``found``."""
+        return BuildContext(selected=colourings, **{**found, **self.given(), **self.composition_params()})
+
+
+def _collect_errors(check: Callable[[], object], errors: list[str]) -> None:
+    try:
+        check()
+    except ContractError as exc:
+        errors.extend(exc.errors)
+
+
+def check_ready(
+    name: str,
+    *,
+    gtfs: Path | None = None,
+    root: Path | None = None,
+    kraken_db: Path | None = None,
+    kraken_output: Path | None = None,
+) -> list[str]:
+    """Return missing prerequisites for building ``name`` with ``execute=True``.
+
+    Checks pinned genomes (including the ``metametro benchfetch`` command),
+    required external programs, pins, parent/classifier-DB FASTA and reports
+    for child community benches, and ``--gtfs`` for ``spb_ground_transit`` in
+    one pass. Resolves ``repo_root()`` only for benchmarks that need repo files
+    so installed packages can build ``inprocess``, ``roxel``, and
+    ``spb_ground_transit`` with ``--outdir`` outside a checkout.
+    """
+    spec = resolve(name)
+    missing: list[str] = []
+    if spec.kind == "inprocess":
+        return missing
+    if spec.kind == "community":
+        programs = (
+            ("samovar", "megahit", "megahit_toolkit")
+            if spec.parent
+            else ("datasets", "samovar", "megahit", "megahit_toolkit")
+        )
+        _collect_errors(lambda: require_programs(spec, programs), missing)
+        if spec.parent:
+            base = Path(root) if root is not None else repo_root()
+            _collect_errors(lambda: _require_parent_fasta(spec, base), missing)
+        return missing
+    if spec.kind == "external":
+        if spec.name.startswith("phage_species_5"):
+            from metametro.bench import genomes as genomes_module
+            from metametro.bench.kraken_pin import kraken_pin
+
+            base = Path(root) if root is not None else repo_root()
+            _collect_errors(
+                lambda: genomes_module.check_genomes(spec.name, base / "data" / "raw" / "genomes"),
+                missing,
+            )
+            _collect_errors(
+                lambda: require_programs(spec, ("samovar", "megahit", "megahit_toolkit")),
+                missing,
+            )
+            if kraken_db is None and kraken_output is None:
+                _collect_errors(lambda: kraken_pin(spec.name), missing)
+            return missing
+        if spec.name == "roxel":
+            _collect_errors(lambda: require_programs(spec, ("Rscript",)), missing)
+            return missing
+        if spec.name == "spb_ground_transit":
+            if gtfs is None or not Path(gtfs).is_file():
+                missing.append("spb_ground_transit needs an existing GTFS zip passed as --gtfs")
+            return missing
+        missing.append(f"no executor for {spec.name}")
+        return missing
+    missing.append(f"unknown benchmark kind {spec.kind}")
+    return missing
 
 
 def build(
@@ -77,6 +196,10 @@ def build(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    composition_k: int | None = None,
+    composition_n_clusters: int | None = None,
+    edge_colouring_mode: str | None = None,
+    edge_colouring_threshold: float | None = None,
 ) -> BuildResult:
     """Build ``name``.
 
@@ -91,7 +214,16 @@ def build(
     before anything is written.
     """
     spec = resolve(name)
-    classifiers = ClassifierInputs(kraken_db, kraken_output, kaiju_db, kaiju_output)
+    classifiers = ClassifierInputs(
+        kraken_db,
+        kraken_output,
+        kaiju_db,
+        kaiju_output,
+        composition_k,
+        composition_n_clusters,
+        edge_colouring_mode,
+        edge_colouring_threshold,
+    )
     classifiers.check()
     destination = Path(outdir) if outdir is not None else default_outdir(spec, root=root)
     if destination.exists() and any(destination.iterdir()):
@@ -118,6 +250,10 @@ def build_all(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    composition_k: int | None = None,
+    composition_n_clusters: int | None = None,
+    edge_colouring_mode: str | None = None,
+    edge_colouring_threshold: float | None = None,
 ) -> list[BuildResult]:
     """Build every registered benchmark.
 
@@ -135,6 +271,28 @@ def build_all(
             from metametro.bench.ground_truth import check_gold_digest
 
             check_gold_digest(destination)
+            existing_manifest = read_yaml(destination / "manifest.yaml") or {}
+            if existing_manifest.get("status") == "built":
+                existing_features = existing_manifest.get("features") or {}
+                existing_k = existing_features.get("kmer_k", 4)
+                wanted_k = composition_k if composition_k is not None else 4
+                if existing_k != wanted_k:
+                    raise ContractError(
+                        [
+                            f"{spec.name} at {destination} was built with kmer_k={existing_k}, "
+                            f"not composition_k={wanted_k}; rebuild into a clean directory"
+                        ]
+                    )
+                existing_n = existing_manifest.get("composition_n_clusters", 8)
+                wanted_n = composition_n_clusters if composition_n_clusters is not None else 8
+                if existing_n != wanted_n:
+                    raise ContractError(
+                        [
+                            f"{spec.name} at {destination} was built with "
+                            f"composition_n_clusters={existing_n}, "
+                            f"not {wanted_n}; rebuild into a clean directory"
+                        ]
+                    )
             results.append(
                 BuildResult(
                     spec=spec,
@@ -155,6 +313,10 @@ def build_all(
                 kraken_output=kraken_output,
                 kaiju_db=kaiju_db,
                 kaiju_output=kaiju_output,
+                composition_k=composition_k,
+                composition_n_clusters=composition_n_clusters,
+                edge_colouring_mode=edge_colouring_mode,
+                edge_colouring_threshold=edge_colouring_threshold,
             )
         )
     return results
@@ -167,6 +329,7 @@ def _finish_manifest(
     status: str,
     identity: str,
     colourings: tuple[str, ...],
+    colourings_requested: tuple[str, ...] | None = None,
     requested: str,
     tools: dict[str, str] | None = None,
 ) -> None:
@@ -176,6 +339,9 @@ def _finish_manifest(
         "properties": spec.properties,
         "status": status,
         "colourings": list(colourings),
+        "colourings_requested": None if colourings_requested is None else list(colourings_requested),
+        "metametro_version": metametro.__version__,
+        "metametro_commit": metametro_commit(),
         "identity": identity,
         "scoring": list(spec.scoring),
         "gold_namespaces": list(spec.gold_namespaces),
@@ -187,7 +353,7 @@ def _finish_manifest(
     previous = destination / "manifest.yaml"
     if status == "built" and previous.is_file():
         written = read_yaml(previous)
-        for key in ("features", "gold_sha256"):
+        for key in ("features", "gold_sha256", "composition_n_clusters", "edge_colouring"):
             if written.get(key) is not None:
                 manifest[key] = written[key]
     write_yaml(destination / "manifest.yaml", manifest)
@@ -210,6 +376,7 @@ def _inprocess(
         status="built",
         identity=made.identity,
         colourings=made.colourings,
+        colourings_requested=colourings,
         requested=requested,
     )
     return BuildResult(
@@ -230,6 +397,14 @@ def _community(
     execute: bool,
     requested: str,
 ) -> BuildResult:
+    if execute:
+        missing = check_ready(
+            spec.name,
+            kraken_db=classifiers.kraken_db,
+            kraken_output=classifiers.kraken_output,
+        )
+        if missing:
+            raise ContractError(missing)
     write_community_contract(spec, destination)
     if not execute:
         digest = contract_identity(destination)
@@ -240,12 +415,12 @@ def _community(
             status="contract",
             identity=digest,
             colourings=(),
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
             spec=spec, outdir=destination, identity=digest, colourings=(), status="contract"
         )
-    require_programs(spec, ("datasets", "samovar", "megahit", "megahit_toolkit"))
     graph = _assemble_community(spec, destination)
     from metametro.bench.data.universal import ncbi_pipeline as pipe
 
@@ -258,6 +433,7 @@ def _community(
         status="built",
         identity=made.identity,
         colourings=made.colourings,
+        colourings_requested=colourings,
         requested=requested,
         tools=tools,
     )
@@ -380,12 +556,27 @@ def assembly_report_path(spec: BenchSpec, root: Path) -> Path:
 
 
 def _require_parent_fasta(spec: BenchSpec, root: Path) -> None:
-    rows = load_pairs(root / "src" / "metametro" / "bench" / "data" / "pins" / spec.name / "accessions.tsv")
+    pins_root = root / "src" / "metametro" / "bench" / "data" / "pins"
+    pin_names: list[str] = [spec.name]
+    ancestor = spec
+    while ancestor.parent:
+        ancestor = resolve(ancestor.parent)
+        if ancestor.name not in pin_names:
+            pin_names.append(ancestor.name)
+    seen_acc: set[str] = set()
     missing = []
-    for row in rows:
-        path = root / "data" / "raw" / "fasta" / f"{row['accession']}.fna"
-        if not path.is_file() or path.stat().st_size == 0:
-            missing.append(row["accession"])
+    for pin_name in pin_names:
+        pin_file = pins_root / pin_name / "accessions.tsv"
+        if not pin_file.is_file():
+            continue
+        for row in load_pairs(pin_file):
+            acc = row["accession"]
+            if acc in seen_acc:
+                continue
+            seen_acc.add(acc)
+            path = root / "data" / "raw" / "fasta" / f"{acc}.fna"
+            if not path.is_file() or path.stat().st_size == 0:
+                missing.append(acc)
     if missing:
         shown = ", ".join(missing[:8])
         if len(missing) > 8:
@@ -406,11 +597,10 @@ def _external(
     gtfs: Path | None,
     requested: str,
 ) -> BuildResult:
-    if execute and spec.name.startswith("phage_species_5"):
-        from metametro.bench.genomes import check_genomes
-
-        check_genomes(spec.name, repo_root() / "data" / "raw" / "genomes")
-        require_programs(spec, ("samovar", "megahit", "megahit_toolkit"))
+    if execute:
+        missing = check_ready(spec.name, gtfs=gtfs, kraken_db=classifiers.kraken_db, kraken_output=classifiers.kraken_output)
+        if missing:
+            raise ContractError(missing)
     write_external_contract(spec, destination)
     if not execute:
         digest = contract_identity(destination)
@@ -421,6 +611,7 @@ def _external(
             status="contract",
             identity=digest,
             colourings=(),
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -494,6 +685,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -516,6 +708,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(
@@ -547,6 +740,7 @@ def _external(
             status="built",
             identity=made.identity,
             colourings=made.colourings,
+            colourings_requested=colourings,
             requested=requested,
         )
         return BuildResult(

@@ -39,7 +39,7 @@ The CGT carries a feature layer in `node_features.npy`, separate from colours: f
 
 The `composition` colour layer is computed from this feature matrix. `composition_kmeans` runs `kmeans_onehot(node_features, n_clusters=8, seed=0)` on the CGT rows, one row per unitig. Cluster `i` is the colour value `cluster_i`, and the `composition` colour ids follow cluster order. So the `composition` columns of `node_colors` are that one-hot matrix, the same matrix ParaGVAE used to compute when a CGT had no colours. Every CFA node of a unitig gets the unitig's cluster. An edge gets the cluster when both of its ends have the same one.
 
-Every colouring registered in `metametro.bench.colourings` that can run is applied, including a colouring added after the benchmark was introduced. Each automatic colouring is checked against the graph as coloured so far and skipped when it cannot run, so `decaying` sees the layers written before it. `--colouring` restricts that set and runs the named colourings in order. It works only for a single benchmark: `--all --colouring` is a parser error. Each one is checked against the graph as coloured so far, and one that cannot run stops the build with an error instead of being skipped. `metametro benchbuild --list-colourings` prints the registry.
+Every colouring registered in `metametro.bench.colourings` that can run is applied, including a colouring added after the benchmark was introduced. Each automatic colouring is checked against the graph as coloured so far and skipped when it cannot run, so `decaying` sees the layers written before it. `--colouring` restricts that set and runs the named colourings in registry order. It works only for a single benchmark: `--all --colouring` is a parser error. Each one is checked against the graph as coloured so far, and one that cannot run stops the build with an error instead of being skipped. `metametro benchbuild --list-colourings` (or tune k-mer size and clusters with `metametro benchbuild bubble_strain_2 --colouring composition_kmeans --composition-k 3 --composition-n-clusters 4`, `1 <= k <= 6`) prints the registry.
 
 | Colouring | Namespace | Auto | When it runs |
 | --- | --- | --- | --- |
@@ -70,6 +70,8 @@ A column or colour namespace that carries an evaluation target (`truth_taxon_id`
 ### Gold digest
 
 Every build writes `gold.sha256` beside `identity.sha256`: one `sha256sum` line (`<sha256>  ground_truth/<file>`) for every file under `ground_truth/`, sorted by path, so `sha256sum -c gold.sha256` checks them. `manifest.yaml` records the SHA-256 of that text as `gold_sha256`, and `metametro.bench.ground_truth.gold_digest(bench_dir)` recomputes it, and `load_bench_gold`, `load_bench_gold_all`, `load_bench_gold_cgt`, and `load_bench_gold_bubbles` raise `ContractError` when `ground_truth/` no longer matches `gold.sha256` or `gold_sha256` in `manifest.yaml` is not its digest (a bench built without `gold.sha256` is read as before). When `manifest.yaml` names a built bench that has a `canonical_gold` (see [canonical identities](#canonical-identities)), the loaders and `build_all` (when it reuses a present folder) also require `gold.sha256` to exist and `gold_digest(bench_dir)` to equal that value, so a stale but self-consistent `ground_truth/` from an older MetaMetro raises `ContractError` and has to be rebuilt. Both are written after `ground_truth/` and before `identity.sha256` and `manifest.yaml`. They are separate from `identity.sha256`: a change to `taxon_membership.tsv`, `taxon_values.tsv`, or `bubbles.tsv` changes `gold_sha256` and leaves the identity as it is.
+
+Cached builds of canonical benchmarks produced before `v0.25` lack `gold.sha256` and now raise `ContractError` on load when their `identity.sha256` matches the canonical identity; rebuild those cached directories with MetaMetro `>=0.25`. Non-canonical local builds (different `identity.sha256`) still verify `gold.sha256` self-consistency without requiring the canonical gold digest.
 
 ### Canonical identities
 
@@ -128,6 +130,18 @@ labels.edge_colors                         # CSR edge order of load_bench_cgt(be
 `load_bench_gold_cgt` has the node and CSR edge order of `load_bench_cgt(bench_dir)`; a unitig's gold set is the union over its CFA members. It replaces `load_bench_cgt(bench_dir, namespaces=["taxon"])`, which no longer finds a `taxon` namespace. Use it for scoring only.
 
 On the bubble benches `decaying` therefore leaks `composition` (or `kraken2` / `kaiju` when that layer was painted), not gold taxon. On `mock_bubble`, `mock_chain`, `bubble_reads_2`, and `synthetic_reads_2` it leaks `sample`.
+
+## Three layers of a benchmark
+
+Every built benchmark directory separates its data into three layers so that evaluation targets never leak into model inputs:
+
+| Layer | What it holds | Written by | Read by |
+|---|---|---|---|
+| **Features** | Dense numeric node (and optional edge) feature matrices on the CGT (`cgt/node_features.npy`, `node_feature_names`), such as k-mer composition from `metametro.bench.features.node_feature_layer` | `materialize()` during `benchbuild` | `load_bench_cgt(outdir)` (or `load_cgt(outdir / "cgt")`) |
+| **Colours** | Non-gold colour namespaces painted onto the CFA/CDBG/CGT (`as_built`, `composition_kmeans`, `kraken2`, `kaiju`, `decaying`, etc.) | Colourings registered in `metametro.bench.colourings` during `materialize()` | `load_bench_cfa(outdir, namespaces=...)`, `load_bench_cdbg(outdir, namespaces=...)`, `load_bench_cgt(outdir, namespaces=...)` (and `load_bench_graph` in downstream tools) |
+| **Gold** | Evaluation targets stripped before any colouring runs (`ground_truth/<namespace>_nodes.tsv`, `<namespace>_edges.tsv`, `taxon_values.tsv`, `taxon_membership.tsv`, `bubbles.tsv`, plus `gold.sha256` at the benchmark root); declared per bench in `manifest.yaml` (`gold_namespaces`) | `split_gold()` + `write_gold()` (and phage bubble/membership writers) during `materialize()` | `load_bench_gold(outdir, namespace=...)`, `load_bench_gold_all(outdir)`, `load_bench_gold_cgt(outdir, namespace=...)`, `load_bench_gold_bubbles(outdir)` |
+
+Asking `load_bench_cfa` or `load_bench_cgt` for a gold namespace raises `ContractError` pointing to `load_bench_gold` / `load_bench_gold_cgt`.
 
 ## Layout
 
@@ -255,3 +269,8 @@ The build writes the node FASTA to `work/classifier/nodes.fna` and uses the pin 
 
 Beside the output, `taxdump/` holds a trimmed NCBI taxonomy cut from the `nodes.dmp` and `names.dmp` of `k2_viral_20261022`: the full lineage to root (taxid 1) of every taxid in `nodes.kraken` (called and k-mer taxids) and of the five gold species and record taxids in `genomes.tsv`, 80 taxids in all. `nodes.dmp` lines are copied unchanged (6502 bytes, SHA-256 `a8b78ec65106d50031d974f6620689e8f2132d45ab814b24b7f47b51cdf2a920`); `names.dmp` keeps the scientific name of each taxid (4138 bytes, SHA-256 `699c2d82c23d277454245088d8b0e21ffe62e5c886aa57076218605d5992131c`). `kraken2.yaml` records both hashes and the source under `taxdump`. `metametro.bench.kraken_pin.pinned_taxdump(name)` returns the directory (also `kraken_pin(name)[1]["taxdump"]["dir"]`) after checking both hashes, so a resolver can set `TAXDUMP` to it without the index.
 
+
+
+## Readiness check
+
+`metametro.bench.check_ready(name, *, gtfs=None, root=None) -> list[str]` returns every missing prerequisite for building `name` with `execute=True` in one call: missing or changed pinned genomes (with the `metametro benchfetch <name>` command), missing external programs on `PATH`, broken pins, missing parent FASTA/reports for child community benchmarks, and `--gtfs` for `spb_ground_transit`. `metametro benchbuild` / `build(..., execute=True)` uses the same check and raises `ContractError` with that list when anything is missing.

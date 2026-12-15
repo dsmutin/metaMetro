@@ -449,3 +449,32 @@ def test_cli_benchbuild_forwards_classifier_paths(tmp_path: Path, monkeypatch: p
     assert seen["kraken_output"] == Path("k.out")
     assert seen["kaiju_db"] == Path("jdb")
     assert seen["kaiju_output"] == Path("j.out")
+
+
+def test_manifest_records_colourings_requested_and_version(tmp_path: Path) -> None:
+    """``manifest.yaml`` records ``colourings_requested`` (null on default) and MetaMetro version/commit."""
+    import metametro
+    from metametro.tables import read_yaml
+
+    default_res = build("bubble_strain_2", outdir=tmp_path / "default")
+    default_manifest = read_yaml(default_res.outdir / "manifest.yaml")
+    assert "colourings_requested" in default_manifest
+    assert default_manifest["colourings_requested"] is None
+    assert default_manifest["metametro_version"] == metametro.__version__
+    assert isinstance(default_manifest["metametro_commit"], str)
+    assert len(default_manifest["metametro_commit"]) == 40
+
+    explicit_res = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "explicit",
+        colourings=("as_built", "composition_kmeans"),
+    )
+    explicit_manifest = read_yaml(explicit_res.outdir / "manifest.yaml")
+    assert explicit_manifest["colourings_requested"] == ["as_built", "composition_kmeans"]
+    assert explicit_manifest["metametro_version"] == metametro.__version__
+
+    contract_res = build("phage_10", outdir=tmp_path / "contract", execute=False)
+    contract_manifest = read_yaml(contract_res.outdir / "manifest.yaml")
+    assert contract_manifest["status"] == "contract"
+    assert contract_manifest["colourings_requested"] is None
+    assert contract_manifest["metametro_version"] == metametro.__version__

@@ -108,7 +108,6 @@ Verify claims with evidence (file paths, line references, log excerpts, missing 
 
 ### Step 4: Produce structured review
 
-Use [review-template.md](review-template.md).
 
 Classify every finding as:
 
@@ -159,8 +158,5 @@ When reviewing after a job failure (via `@do` / `@debug` context):
 
 ## Artifact registration
 
-If `.cursor/rules/artifact-registry.mdc` is installed: register generated artifacts in `docs/artifact-registry.md` per [artifact-registry-template.md](../_shared/artifact-registry-template.md). If that rule is absent, do not create a registry and do not treat a missing registry as an error.
+If `.cursor/rules/artifact-registry.mdc` is installed: register generated artifacts in `docs/artifact-registry.md` using that rule's format. If that rule is absent, do not create a registry and do not treat a missing registry as an error.
 
-## Additional resources
-
-- Report template: [review-template.md](review-template.md)

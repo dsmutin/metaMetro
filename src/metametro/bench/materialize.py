@@ -15,7 +15,8 @@ from pathlib import Path
 from metametro.bench.colourings import BuildContext, applicable
 from metametro.bench.features import node_feature_layer
 from metametro.bench.ground_truth import gold_identity_lines, split_gold, write_gold, write_gold_digest
-from metametro.bench.identity import graph_identity, write_identity
+import metametro
+from metametro.bench.identity import graph_identity, metametro_commit, write_identity
 from metametro.bench.leakage import assert_cgt_no_target_leak, assert_no_target_leak
 from metametro.contracts.colouring import GOLD_NAMESPACES
 from metametro.converters.cdbg_to_cgt import cdbg_to_cgt
@@ -95,19 +96,36 @@ def materialize(
         before_identity(outdir)
     gold_sha256 = write_gold_digest(outdir)
     applied = tuple(names)
-    digest = graph_identity(coloured, colourings=applied, ground_truth=gold_identity_lines(gold))
+    extra_identity: list[str] = []
+    if ctx.composition_k != 4:
+        extra_identity.append(f"features\tkmer_k={ctx.composition_k}")
+    if ctx.composition_n_clusters != 8:
+        extra_identity.append(f"composition\tn_clusters={ctx.composition_n_clusters}")
+    if "edge_average" in applied:
+        if ctx.edge_colouring_mode != "average":
+            extra_identity.append(f"edge_average\tmode={ctx.edge_colouring_mode}")
+        if ctx.edge_colouring_threshold != 0.5:
+            extra_identity.append(f"edge_average\tthreshold={ctx.edge_colouring_threshold}")
+    digest = graph_identity(
+        coloured, colourings=applied, ground_truth=gold_identity_lines(gold), extra=extra_identity
+    )
     write_identity(outdir / "identity.sha256", digest)
     write_yaml(
         outdir / "manifest.yaml",
         {
             "status": "built",
             "colourings": list(applied),
+            "colourings_requested": None if ctx.selected is None else list(ctx.selected),
+            "metametro_version": metametro.__version__,
+            "metametro_commit": metametro_commit(),
             "structures": ["cfa", "cdbg", "cgt"],
             "identity": digest,
             "n_nodes": len(coloured.nodes),
             "n_edges": len(coloured.edges),
             "n_unitigs": len(cdbg.unitigs),
             "features": {"kmer_k": ctx.composition_k, "node": len(node_names)},
+            "composition_n_clusters": ctx.composition_n_clusters,
+            **({"edge_colouring": {"mode": ctx.edge_colouring_mode, "threshold": ctx.edge_colouring_threshold}} if "edge_average" in applied else {}),
             "gold_namespaces": list(declared),
             "gold_sha256": gold_sha256,
         },

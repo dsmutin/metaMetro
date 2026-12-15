@@ -21,6 +21,8 @@ Namespaces:
 
 from __future__ import annotations
 
+from metametro.contracts.colouring import ColouringPolicy, namespace_policy
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -59,6 +61,8 @@ class BuildContext:
     decay: float = 0.5
     decay_iterations: int = 4
     decay_threshold: float = 0.5
+    edge_colouring_mode: str = "average"
+    edge_colouring_threshold: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,7 @@ class Colouring:
     available: Callable[[CfaGraph, BuildContext], bool]
     auto: bool = True
     namespace: str | None = None
+    policy: ColouringPolicy | None = None
 
 
 _REGISTRY: dict[str, Colouring] = {}
@@ -82,6 +87,9 @@ NAMESPACES = {
     "kaiju": "kaiju",
     "decaying": "decaying",
     "read_accession": "accession",
+    "coverage": "coverage",
+    "entropy": "entropy",
+    "edge_average": "edge_average",
 }
 
 
@@ -92,12 +100,14 @@ def register(
     available: Callable[[CfaGraph, BuildContext], bool] | None = None,
     auto: bool = True,
     namespace: str | None = None,
+    policy: ColouringPolicy | None = None,
 ) -> None:
     """Register ``name``. Registering the same name again replaces the colouring."""
     if not name or any(char.isspace() for char in name):
         raise ValueError(f"colouring name must be a non-empty token, got {name!r}")
     ready = available if available is not None else (lambda _graph, _ctx: True)
-    _REGISTRY[name] = Colouring(name=name, apply=apply, available=ready, auto=auto, namespace=namespace)
+    resolved_policy = policy if policy is not None else (namespace_policy(namespace) if namespace is not None else None)
+    _REGISTRY[name] = Colouring(name=name, apply=apply, available=ready, auto=auto, namespace=namespace, policy=resolved_policy)
 
 
 def unregister(name: str) -> None:
@@ -136,7 +146,8 @@ def applicable(graph: CfaGraph, ctx: BuildContext) -> tuple[Colouring, ...]:
         chosen = {name: item for name, item in _REGISTRY.items() if item.auto}
         missing: list[str] = []
     else:
-        chosen = {name: _REGISTRY[name] for name in ctx.selected if name in _REGISTRY}
+        selected_set = set(ctx.selected)
+        chosen = {name: item for name, item in _REGISTRY.items() if name in selected_set}
         missing = [name for name in ctx.selected if name not in _REGISTRY]
     if missing:
         from metametro.errors import ContractError
@@ -295,6 +306,45 @@ def _accession(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
     )
 
 
+def _coverage_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    from metametro.contracts.coverage import has_node_coverage
+
+    return has_node_coverage(graph)
+
+
+def _coverage(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.coverage import colour_by_coverage
+
+    return colour_by_coverage(graph, operation=_operation(graph))
+
+
+def _entropy_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    return bool(graph.nodes) and all(graph.sequences.get(row["node_id"], "") for row in graph.nodes)
+
+
+def _entropy(graph: CfaGraph, _ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.entropy import colour_by_entropy
+
+    return colour_by_entropy(graph, operation=_operation(graph))
+
+
+def _edge_average_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    from metametro.contracts.edge_colouring import edge_colour_sources
+
+    return bool(graph.edges) and bool(edge_colour_sources(graph))
+
+
+def _edge_average(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.edge_colouring import colour_edges_by_averaging
+
+    return colour_edges_by_averaging(
+        graph,
+        mode=ctx.edge_colouring_mode,
+        threshold=ctx.edge_colouring_threshold,
+        operation=_operation(graph),
+    )
+
+
 def _install_builtins() -> None:
     if "as_built" not in _REGISTRY:
         register("as_built", _as_built, namespace=None)
@@ -314,8 +364,14 @@ def _install_builtins() -> None:
             auto=False,
             namespace="accession",
         )
+    if "coverage" not in _REGISTRY:
+        register("coverage", _coverage, available=_coverage_available, auto=False, namespace="coverage")
+    if "entropy" not in _REGISTRY:
+        register("entropy", _entropy, available=_entropy_available, auto=False, namespace="entropy")
     if "decaying" not in _REGISTRY:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
+    if "edge_average" not in _REGISTRY:
+        register("edge_average", _edge_average, available=_edge_average_available, auto=False, namespace="edge_average")
 
 
 _install_builtins()

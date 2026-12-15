@@ -69,7 +69,7 @@ def test_solve_without_identity_as_built_reads_the_solved_build(tmp_path: Path) 
     from metametro.tables import write_yaml
 
     checker = _checker()
-    colourings = ["kraken2", "composition_kmeans", "decaying"]
+    colourings = ["composition_kmeans", "kraken2", "decaying"]
     row = _row(identity_as_built=None, colourings=colourings)
     summary = _summary(tmp_path, row, ok=True)
     assert checker.check_solve(summary) == 1
@@ -89,7 +89,7 @@ def test_solved_build_gold_is_checked_with_and_without_identity_as_built(tmp_pat
     from metametro.tables import write_yaml
 
     checker = _checker()
-    colourings = ["kraken2", "composition_kmeans", "decaying"]
+    colourings = ["composition_kmeans", "kraken2", "decaying"]
     bench = tmp_path / "work" / "phage_species_5_x10"
     bench.mkdir(parents=True)
     solved = checker.SOLVE_IDENTITIES[tuple(colourings)]
