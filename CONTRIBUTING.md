@@ -10,8 +10,8 @@ English is required for every public function, class, module, CLI flag, data fil
 CLI (metametro.cli)
   metametro benchbuild NAME  → metametro.bench.cli → metametro.bench.build
       → data/bench/{name}/{assembler}/{properties}/  (cfa/, cdbg/, cgt/, ground_truth/, manifest.yaml, identity.sha256)
-  metametro (no subcommand)  → placeholder baseline (metametro.baseline.run_pipeline)
-      → JSON result {status, ok, input_path}
+  metametro (no subcommand)  → Contracts 1–7 pipeline (metametro.baseline.run_pipeline)
+      → JSON result {status, ok, input_path, contracts, stages, ds_backend}
 
 src/metametro/
   formats/        CFA, CDBG, CGT: models, loaders, dumpers, validators, schema.yaml

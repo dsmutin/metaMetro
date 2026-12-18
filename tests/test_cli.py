@@ -22,10 +22,11 @@ def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_cli_baseline_stdout(capsys: pytest.CaptureFixture[str]) -> None:
-    """Default CLI run prints JSON with baseline status."""
+    """Default CLI run executes Contracts 1–7 and prints JSON with ok status."""
     assert main([]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["status"] == "baseline"
+    assert payload["status"] == "ok"
+    assert payload["stages"]["ds_predictions"] > 0
     assert payload["ok"] is True
 
 

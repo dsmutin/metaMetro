@@ -88,7 +88,7 @@ python examples/cdbg_annotation/run.py
 python examples/edit_proposal/run.py
 ```
 
-`examples/toy/run.py` checks the CLI baseline JSON (`status`, `ok`, `input_path`). The external phage run (Samovar reads, MEGAHIT intermediate graph, colouring, CDBG, CGT, both GCN backends) is `scripts/phage_baseline.py`, recorded in [docs/baseline-run.md](docs/baseline-run.md).
+`metametro` (and `examples/toy/run.py`) runs Contracts 1–7 end-to-end and emits JSON with `status`, `ok`, `input_path`, `contracts`, `stages`, and `ds_backend`. The external phage run (Samovar reads, MEGAHIT intermediate graph, colouring, CDBG, CGT, both GCN backends) is `scripts/phage_baseline.py`, recorded in [docs/baseline-run.md](docs/baseline-run.md).
 
 Benchmark graphs are built with `metametro benchbuild`. The default directory is `data/bench/{name}/{assembler}/{properties}/` under the root of the checkout, and it is gitignored. Outside a checkout, for example from the conda package, pass `--outdir`. See [docs/benchmarks.md](docs/benchmarks.md). The phage graph has a second, older generator outside `benchbuild`: `scripts/phage_baseline.py`, described above. The registered benchmark for the same five phages is `phage_species_5`.
 
@@ -108,7 +108,7 @@ pytest -m mandatory    # every commit
 pytest                 # mandatory and optional
 ```
 
-The mandatory marker selects 303 tests. Three further tests are marked optional: one runs when PyTorch Geometric is installed, one when a BubbleBlower checkout is beside the MetaMetro checkout, and one downloads the pinned phage genomes from NCBI. Genome-binning AMBER scores call `amber.py` from [CAMI-challenge/AMBER](https://github.com/CAMI-challenge/AMBER) tag `v2.0.17-beta`. Set `AMBER_SRC` to that checkout.
+The mandatory marker selects 305 tests. Three further tests are marked optional: one runs when PyTorch Geometric is installed, one when a BubbleBlower checkout is beside the MetaMetro checkout, and one downloads the pinned phage genomes from NCBI. Genome-binning AMBER scores call `amber.py` from [CAMI-challenge/AMBER](https://github.com/CAMI-challenge/AMBER) tag `v2.0.17-beta`. Set `AMBER_SRC` to that checkout.
 
 ## License
 

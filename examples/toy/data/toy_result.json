@@ -1,5 +1,27 @@
 {
-  "status": "baseline",
+  "status": "ok",
   "ok": true,
-  "input_path": null
+  "input_path": null,
+  "contracts": {
+    "genome_to_metagenome": "1.0",
+    "metagenome_to_graph": "1.0",
+    "graph_to_cfa": "1.0",
+    "colour_cfa": "1.0",
+    "cfa_to_cdbg": "1.0",
+    "cdbg_to_cgt": "1.0",
+    "filter_colours": "1.0",
+    "ds_on_cgt": "1.0"
+  },
+  "stages": {
+    "reads": 12,
+    "cfa_nodes": 31,
+    "cfa_edges": 31,
+    "cfa_colors": 2,
+    "cdbg_unitigs": 7,
+    "cdbg_links": 7,
+    "cgt_nodes": 7,
+    "cgt_edges": 7,
+    "ds_predictions": 7
+  },
+  "ds_backend": "numpy"
 }
