@@ -11,7 +11,7 @@ from metametro.baseline import run_pipeline
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse CLI arguments and run the baseline pipeline, ``benchbuild``, or ``benchfetch``."""
+    """Parse CLI arguments and run Contracts 1–7, ``benchbuild``, or ``benchfetch``."""
     args_in = list(sys.argv[1:] if argv is None else argv)
     if args_in and args_in[0] == "benchbuild":
         from metametro.bench.cli import main as benchbuild_main
@@ -23,16 +23,25 @@ def main(argv: list[str] | None = None) -> int:
         return benchfetch_main(args_in[1:])
     parser = argparse.ArgumentParser(
         prog="metametro",
-        description="Metagenomic assembly totally coloured graph representations",
+        description="Metagenomic assembly totally coloured graph representations (Contracts 1–7)",
         epilog="Subcommands: benchbuild, benchfetch (see `metametro <subcommand> --help`)",
     )
     parser.add_argument("--version", action="store_true", help="print version and exit")
+    parser.add_argument(
+        "-i",
+        "--input",
+        default=None,
+        help="optional genome FASTA directory, reads directory, or FASTQ file (default: in-process mock)",
+    )
+    parser.add_argument("--k", type=int, default=8, help="k-mer size for Contract 2 DBG (default: 8)")
+    parser.add_argument("--epochs", type=int, default=5, help="training epochs for Contract 7 DS (default: 5)")
+    parser.add_argument("--seed", type=int, default=1, help="random seed for Contracts 1 and 7 (default: 1)")
     parser.add_argument("-o", "--output", default="-", help="output path or - for stdout")
     args = parser.parse_args(args_in)
     if args.version:
         print(__version__)
         return 0
-    result = run_pipeline()
+    result = run_pipeline(args.input, k=args.k, epochs=args.epochs, seed=args.seed)
     text = json.dumps(result, indent=2)
     if args.output in {"", "-"}:
         print(text)

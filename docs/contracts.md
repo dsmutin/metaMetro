@@ -163,6 +163,22 @@ Breaking: a filter that changes topology, feature columns, or which CSR slot a c
 
 An edit proposal is not one of the seven contracts and not a graph format. `validate_edit_proposal` checks a proposal and returns nothing. `apply_edit_proposal` returns a new CDBG when the proposal is valid. The input is not modified. A check that would make apply fail is also a validation error. New unitig ids record their parent unitig ids and are not biological names. CFA node ids on the surviving members stay the original ids. Schema 1.0 and the contract versions stay 1.0 because `edit_provenance` is optional metadata. A directory that lacks it still loads.
 
+## End-to-end CLI (`metametro` / `run_pipeline`)
+
+Running `metametro` without a subcommand (or calling `metametro.baseline.run_pipeline(input_path=None, k=8, read_length=16, epochs=5, seed=1)`) executes Contracts 1–7 in order — simulating or reading metagenome reads, building and colouring the CFA, compacting to CDBG, tensorizing to CGT with identity verification, and running Contract 7 NumPy DS — and writes a JSON summary with the following top-level keys:
+
+```text
+status:      "ok"
+ok:          true
+input_path:  null or the supplied path string
+contracts:   copy of metametro.contracts.CONTRACTS
+stages:      reads, cfa_nodes, cfa_edges, cfa_colors, cdbg_unitigs,
+             cdbg_links, cgt_nodes, cgt_edges, ds_predictions
+ds_backend:  "numpy"
+```
+
+Pass `--input <path>` (a FASTA genome directory, a reads directory, or a FASTQ file) to run on custom input, or omit it to run the canonical two-genome in-process mock.
+
 ## Breaking-change rule
 
 Non-breaking additions: optional metadata, optional features, annotation namespaces, and new backends that honour the same contract version.
