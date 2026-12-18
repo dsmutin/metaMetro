@@ -42,3 +42,4 @@ conda-bld/
 
 # agentic development
 todo*
+!todo.md
