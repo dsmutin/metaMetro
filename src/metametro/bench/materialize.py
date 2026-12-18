@@ -106,6 +106,15 @@ def materialize(
             extra_identity.append(f"edge_average\tmode={ctx.edge_colouring_mode}")
         if ctx.edge_colouring_threshold != 0.5:
             extra_identity.append(f"edge_average\tthreshold={ctx.edge_colouring_threshold}")
+    if "edge_decaying" in applied:
+        if ctx.decay != 0.5:
+            extra_identity.append(f"edge_decaying\tdecay={ctx.decay}")
+        if ctx.decay_iterations != 4:
+            extra_identity.append(f"edge_decaying\titerations={ctx.decay_iterations}")
+        if ctx.edge_colouring_mode != "average":
+            extra_identity.append(f"edge_decaying\tmode={ctx.edge_colouring_mode}")
+        if ctx.edge_colouring_threshold != 0.5:
+            extra_identity.append(f"edge_decaying\tthreshold={ctx.edge_colouring_threshold}")
     digest = graph_identity(
         coloured, colourings=applied, ground_truth=gold_identity_lines(gold), extra=extra_identity
     )
@@ -126,6 +135,7 @@ def materialize(
             "features": {"kmer_k": ctx.composition_k, "node": len(node_names)},
             "composition_n_clusters": ctx.composition_n_clusters,
             **({"edge_colouring": {"mode": ctx.edge_colouring_mode, "threshold": ctx.edge_colouring_threshold}} if "edge_average" in applied else {}),
+            **({"edge_decaying": {"decay": ctx.decay, "iterations": ctx.decay_iterations, "mode": ctx.edge_colouring_mode, "threshold": ctx.edge_colouring_threshold}} if "edge_decaying" in applied else {}),
             "gold_namespaces": list(declared),
             "gold_sha256": gold_sha256,
         },

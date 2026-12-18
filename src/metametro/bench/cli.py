@@ -50,8 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kaiju-output", type=Path, default=None, help="existing Kaiju output for the graph nodes")
     parser.add_argument("--composition-k", type=int, default=None, help="k-mer size for composition_kmeans and CGT node features (default: 4)")
     parser.add_argument("--composition-n-clusters", type=int, default=None, help="number of clusters for composition_kmeans (default: 8)")
-    parser.add_argument("--edge-colouring-mode", choices=("average", "intersection"), default=None, help="mode for edge_average colouring (default: average)")
-    parser.add_argument("--edge-colouring-threshold", type=float, default=None, help="threshold in (0, 1] for edge_average mode=average (default: 0.5)")
+    parser.add_argument("--edge-colouring-mode", choices=("average", "intersection"), default=None, help="mode for edge_average and edge_decaying colourings (default: average)")
+    parser.add_argument("--edge-colouring-threshold", type=float, default=None, help="threshold in (0, 1] for edge_average and edge_decaying colourings (default: 0.5)")
     args = parser.parse_args(argv)
     classifiers = {
         "kraken_db": args.kraken_db,

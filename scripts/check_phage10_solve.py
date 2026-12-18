@@ -12,8 +12,9 @@ phage_10 row of the summary and requires ``build_status == "built"``,
 ``kraken2_input == "metametro_pin"``, and non-empty ``metrics``. It checks the
 identity of the build that solve made: ``identity_as_built`` must equal the
 canonical identity when the row has it; otherwise ``SOLVE_WORKDIR/<bench>/
-identity.sha256`` must equal ``SOLVE_IDENTITIES`` for the applied colourings
-(the canonical identity for any other set). With ``SOLVE_WORKDIR``, the solved
+identity.sha256`` must equal the canonical identity for an ``as_built`` or
+unspecified colouring set, or ``SOLVE_IDENTITIES`` for any other set (an
+unknown colouring set fails explicitly). With ``SOLVE_WORKDIR``, the solved
 build's ``gold_sha256`` must equal ``canonical_gold`` and its ``ground_truth/``
 must pass ``check_gold_digest``, with or without ``identity_as_built``. It
 does not trust the solve exit code or the summary's ``ok`` flag (metaMalevich
@@ -50,11 +51,20 @@ def check_identity(bench_dir: Path) -> int:
 
 
 # identity.sha256 of the phage_10 build that ``metamalevich solve`` makes, by the
-# colourings it applied. A solve that builds with colourings=None must give the
-# canonical identity; older metaMalevich solves build with SOLVE_COLOURINGS.
+# colourings it applied. A solve that builds with colourings=None (or the
+# canonical ``as_built`` set) must give the canonical identity; older
+# metaMalevich solves build with SOLVE_COLOURINGS.
 # Selected colourings run in registry order (since 0.30.6), so the solve that
 # selects kraken2, composition_kmeans and decaying applies and reports them as
 # composition_kmeans, kraken2, decaying, and its build identity changed with it.
+# The digest below is a regression pin recorded from CI run 48744569472
+# (e12d044) and confirmed green in phage10-solve run 49493915180 (e27c899),
+# not an independently derived digest.
+CANONICAL_COLOURING_SETS = {
+    (),
+    ("as_built",),
+    ("as_built", "composition_kmeans", "kraken2", "decaying"),
+}
 SOLVE_IDENTITIES = {
     ("composition_kmeans", "kraken2", "decaying"): "61b79c355460f7f69fd0b7966190039412f2576d4f4e3a6b899870e18f4b4b61",
 }
@@ -90,10 +100,20 @@ def _solve_problems(row: dict, workdir: Path | None) -> list[str]:
     bench = workdir / str(row.get("canonical_name", "phage_species_5_x10"))
     if "identity_as_built" not in row:
         found = (bench / "identity.sha256").read_text(encoding="utf-8").split()[0]
-        expected = SOLVE_IDENTITIES.get(tuple(row.get("colourings", [])), canonical)
-        print(f"solved build identity {found}, expected {expected}")
-        if found != expected:
-            problems.append(f"solved build identity {found} != expected {expected}")
+        colourings = tuple(row.get("colourings") or ())
+        if colourings in CANONICAL_COLOURING_SETS:
+            expected: str | None = canonical
+        elif colourings in SOLVE_IDENTITIES:
+            expected = SOLVE_IDENTITIES[colourings]
+        else:
+            expected = None
+            problems.append(
+                f"unknown colouring set {list(colourings)!r}; add its solved identity to SOLVE_IDENTITIES"
+            )
+        if expected is not None:
+            print(f"solved build identity {found}, expected {expected}")
+            if found != expected:
+                problems.append(f"solved build identity {found} != expected {expected}")
     gold = read_yaml(bench / "manifest.yaml").get("gold_sha256")
     print(f"solved build gold_sha256 {gold}, canonical {canonical_gold('phage_10')}")
     if gold != canonical_gold("phage_10"):
