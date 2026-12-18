@@ -50,6 +50,11 @@ jobs:
         run: python examples/toy/run.py
       - name: Extra examples
         timeout-minutes: 60
+        # Only self-contained examples exposing run.py or pipeline.sh run in CI.
+        # Excluded intentionally:
+        # - examples/roxel (build_cfa.py requires R with sf, sfnetworks, tidygraph)
+        # - examples/spb_transit (build_cfa.py / plot_colouring.py require external ORGP GTFS feed)
+        # - examples/graph_states (build.py requires a geometric CFA with longitude/latitude, e.g. roxel or spb_transit)
         run: |
           set -euo pipefail
           shopt -s nullglob
