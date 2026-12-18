@@ -50,6 +50,10 @@ Every colouring registered in `metametro.bench.colourings` that can run is appli
 | `kaiju` | `kaiju` | yes | Kaiju output or `kaiju` plus an FM-index |
 | `decaying` | `decaying` | yes | the graph has edges and an allowed source layer; it leaks the first of `sample`, `kraken2`, `kaiju`, `composition` on the graph, never `taxon` |
 | `read_accession` | `accession` | no | named with `--colouring`; ISS-style read ids. Simulated accessions leak truth, so this is not auto |
+| `coverage` | `coverage` | no | named with `--colouring`; bins numeric CFA node coverage into quantiles |
+| `entropy` | `entropy` | no | named with `--colouring`; bins per-node Shannon sequence entropy into quantiles |
+| `edge_average` | `edge_average` | no | named with `--colouring`; averages or intersects incident non-gold vertex colour distributions onto edges (`target=("edge",)`) |
+| `edge_decaying` | `edge_decaying` | no | named with `--colouring`; leaks non-gold vertex distributions via `decaying_distributions` (excluding `decaying` as source) and averages or intersects them onto edges (`target=("edge",)`) |
 
 A half community (`*_half`) still simulates the half metagenome. Its Kraken2 and Kaiju library is the parent pin's full `db` set (the non-synonymous partners), not the half set. A community with a parent (`*_half`, `*_x10`) does not run `datasets`: build the parent first, because the derived build reuses its FASTA and its `data/raw/<parent>_assembly_data_report.jsonl` (the first ancestor without a parent). Kraken2 and Kaiju indexes need `kraken2` or `kaiju` plus Samovar on `PATH`; without them the indexes and those colourings are skipped.
 

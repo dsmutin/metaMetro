@@ -714,3 +714,68 @@ def test_benchbuild_edge_decaying_colouring(tmp_path: Path) -> None:
     assert any(row["namespace"] == "edge_decaying" for row in (cfa.colors or []))
     manifest = read_yaml(res.outdir / "manifest.yaml")
     assert manifest["edge_decaying"] == {"decay": 0.5, "iterations": 4, "mode": "average", "threshold": 0.5}
+
+
+def test_colour_edges_by_decaying_averaging_rejects_decaying_source_and_validates(tmp_path: Path) -> None:
+    """``edge_decaying`` rejects ``decaying`` as source, validates params, respects direction, and updates identity (#202)."""
+    from metametro.bench.colourings import BuildContext, applicable
+    from metametro.bench.materialize import materialize
+    from metametro.contracts.colouring import paint_namespace
+    from metametro.contracts.edge_colouring import colour_edges_by_decaying_averaging
+    from metametro.errors import ContractError
+    from metametro.formats.cfa.model import CfaGraph
+    from metametro.formats.cfa.validator import parse_color_set
+
+    base = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ed_check", "graph_type": "generic"},
+        sequences={"n1": "AAAA", "n2": "CCCC", "n3": "GGGG"},
+        nodes=[{"node_id": "n1"}, {"node_id": "n2"}, {"node_id": "n3"}],
+        edges=[
+            {"edge_id": "e1", "source": "n1", "target": "n2"},
+            {"edge_id": "e2", "source": "n2", "target": "n3"},
+        ],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target"],
+    )
+    # Graph carrying only a decaying layer is rejected (no double decaying).
+    only_dec = paint_namespace(base, {"n1": [], "n2": [], "n3": ["c0"]}, {"e1": [], "e2": []}, namespace="decaying")
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(only_dec)
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(only_dec, source="decaying")
+    assert not applicable(only_dec, BuildContext(selected=("edge_decaying",)))[0].available(only_dec, BuildContext(selected=("edge_decaying",)))
+
+    # Directionality: label at n1 does not leak forward to e2 (n2 -> n3).
+    fwd = paint_namespace(base, {"n1": ["c0"], "n2": [], "n3": []}, {"e1": [], "e2": []}, namespace="composition")
+    out_fwd = colour_edges_by_decaying_averaging(fwd, decay=0.5, iterations=4, mode="average", threshold=0.5)
+    iv = {int(r["color_id"]): r["value"] for r in (out_fwd.colors or []) if r["namespace"] == "edge_decaying"}
+    ebins = {
+        e["edge_id"]: [iv[c] for c in parse_color_set(e.get("color_set", "")) if c in iv]
+        for e in out_fwd.edges
+    }
+    assert ebins == {"e1": ["composition:c0"], "e2": []}
+
+    # Parameter validation.
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(fwd, decay=-0.1)
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(fwd, decay=True)  # type: ignore[arg-type]
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(fwd, iterations=0)
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(fwd, mode="bogus")
+    with pytest.raises(ContractError):
+        colour_edges_by_decaying_averaging(fwd, threshold=0.0)
+
+    # Non-default decay/iterations alter build identity.
+    r_def = materialize(
+        fwd,
+        tmp_path / "m_def",
+        BuildContext(selected=("as_built", "edge_decaying")),
+    )
+    r_dec = materialize(
+        fwd,
+        tmp_path / "m_dec",
+        BuildContext(selected=("as_built", "edge_decaying"), decay=0.9, decay_iterations=2),
+    )
+    assert r_def.identity != r_dec.identity

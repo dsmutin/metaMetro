@@ -31,6 +31,7 @@ def edge_colour_sources(
     source: str | Sequence[str] | None = None,
     *,
     gold_namespaces: Iterable[str] | None = None,
+    exclude_namespaces: Iterable[str] = (),
 ) -> tuple[str, ...]:
     """Return the non-gold source namespaces read by edge colouring on ``cfa``."""
     present: list[str] = []
@@ -39,16 +40,17 @@ def edge_colour_sources(
         if ns and ns not in present:
             present.append(ns)
     blocked_gold = set(GOLD_NAMESPACES) | set(gold_namespaces or ()) | set(cfa.metadata.get('gold_namespaces') or ())
+    blocked_excluded = _NEVER_EDGE_SOURCE | set(exclude_namespaces)
     if source is not None:
         wanted = (source,) if isinstance(source, str) else tuple(source)
-        bad = [name for name in wanted if name in blocked_gold or name in _NEVER_EDGE_SOURCE]
+        bad = [name for name in wanted if name in blocked_gold or name in blocked_excluded]
         if bad:
             raise ContractError([f"edge colouring cannot read gold or excluded colours: {', '.join(bad)}"])
         return tuple(name for name in wanted if name in present)
     for preferred in EDGE_SOURCES:
-        if preferred in present:
+        if preferred in present and preferred not in blocked_excluded:
             return (preferred,)
-    return tuple(ns for ns in present if ns not in blocked_gold and ns not in _NEVER_EDGE_SOURCE)
+    return tuple(ns for ns in present if ns not in blocked_gold and ns not in blocked_excluded)
 
 
 def colour_edges_by_averaging(
@@ -169,7 +171,9 @@ def colour_edges_by_decaying_averaging(
         raise ContractError([f"decay must be a finite number in [0, 1], got {decay!r}"])
     if isinstance(iterations, bool) or not isinstance(iterations, int):
         raise ContractError([f"iterations must be an integer >= 1, got {iterations!r}"])
-    selected_sources = set(edge_colour_sources(cfa, source, gold_namespaces=gold_namespaces))
+    selected_sources = set(
+        edge_colour_sources(cfa, source, gold_namespaces=gold_namespaces, exclude_namespaces=("decaying",))
+    )
     if not selected_sources:
         raise ContractError(["edge colouring requires at least one allowed non-gold vertex colour layer"])
 
