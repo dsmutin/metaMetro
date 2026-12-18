@@ -487,6 +487,7 @@ NAMESPACE_POLICIES: dict[str, ColouringPolicy] = {
     "coverage": DISCRETE_POLICY,
     "entropy": DISCRETE_POLICY,
     "edge_average": CATEGORICAL_POLICY,
+    "edge_decaying": CATEGORICAL_POLICY,
 }
 
 
