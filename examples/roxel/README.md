@@ -15,3 +15,7 @@ python examples/roxel/build_cfa.py --out data/work/roxel/cfa
 ```
 
 The script checks every forward overlap and compacts the CFA. A mismatch exits non-zero and writes nothing. The sequences are a simulated tape, not an observed genome.
+
+## CI
+
+Not run in `full-tests` (no `run.py`): building this example requires R with `sf`, `sfnetworks`, and `tidygraph`.

@@ -133,3 +133,30 @@ def test_identity_check_passes_on_the_built_phage_10() -> None:
     if not folder or not (Path(folder) / "identity.sha256").is_file():
         pytest.skip("set METAMETRO_PHAGE10_DIR to a built phage_10 (the phage10-solve CI job does)")
     assert _checker().check_identity(Path(folder)) == 0
+
+def test_solve_without_identity_as_built_rejects_unknown_colouring_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from metametro.bench import canonical_gold, canonical_identity
+    from metametro.tables import write_yaml
+
+    checker = _checker()
+    bench = tmp_path / "work" / "phage_species_5_x10"
+    bench.mkdir(parents=True)
+    write_yaml(bench / "manifest.yaml", {"gold_sha256": canonical_gold("phage_10")})
+
+    # Old non-registry order is rejected explicitly instead of falling back to canonical_identity.
+    old_order = ["kraken2", "composition_kmeans", "decaying"]
+    (bench / "identity.sha256").write_text(f"{canonical_identity('phage_10')}  identity\n", encoding="utf-8")
+    summary = _summary(tmp_path, _row(identity_as_built=None, colourings=old_order), ok=True)
+    assert checker.check_solve(summary, tmp_path / "work") == 1
+    out = capsys.readouterr().out
+    assert "unknown colouring set" in out
+
+    # Canonical as_built colouring set still compares against canonical_identity.
+    canonical_row = _row(
+        identity_as_built=None,
+        colourings=["as_built", "composition_kmeans", "kraken2", "decaying"],
+    )
+    summary_canon = _summary(tmp_path, canonical_row, ok=True)
+    assert checker.check_solve(summary_canon, tmp_path / "work") == 0

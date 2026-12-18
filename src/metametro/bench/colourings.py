@@ -90,6 +90,7 @@ NAMESPACES = {
     "coverage": "coverage",
     "entropy": "entropy",
     "edge_average": "edge_average",
+    "edge_decaying": "edge_decaying",
 }
 
 
@@ -334,11 +335,30 @@ def _edge_average_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
     return bool(graph.edges) and bool(edge_colour_sources(graph))
 
 
+def _edge_decaying_available(graph: CfaGraph, _ctx: BuildContext) -> bool:
+    from metametro.contracts.edge_colouring import edge_colour_sources
+
+    return bool(graph.edges) and bool(edge_colour_sources(graph, exclude_namespaces=("decaying",)))
+
+
 def _edge_average(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
     from metametro.contracts.edge_colouring import colour_edges_by_averaging
 
     return colour_edges_by_averaging(
         graph,
+        mode=ctx.edge_colouring_mode,
+        threshold=ctx.edge_colouring_threshold,
+        operation=_operation(graph),
+    )
+
+
+def _edge_decaying(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    from metametro.contracts.edge_colouring import colour_edges_by_decaying_averaging
+
+    return colour_edges_by_decaying_averaging(
+        graph,
+        decay=ctx.decay,
+        iterations=ctx.decay_iterations,
         mode=ctx.edge_colouring_mode,
         threshold=ctx.edge_colouring_threshold,
         operation=_operation(graph),
@@ -372,6 +392,8 @@ def _install_builtins() -> None:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
     if "edge_average" not in _REGISTRY:
         register("edge_average", _edge_average, available=_edge_average_available, auto=False, namespace="edge_average")
+    if "edge_decaying" not in _REGISTRY:
+        register("edge_decaying", _edge_decaying, available=_edge_decaying_available, auto=False, namespace="edge_decaying")
 
 
 _install_builtins()

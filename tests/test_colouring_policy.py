@@ -38,6 +38,7 @@ def test_builtin_colourings_carry_namespace_policies() -> None:
     assert namespace_policy("coverage") == DISCRETE_POLICY
     assert namespace_policy("entropy") == DISCRETE_POLICY
     assert namespace_policy("edge_average") == CATEGORICAL_POLICY
+    assert namespace_policy("edge_decaying") == CATEGORICAL_POLICY
     assert namespace_policy("custom_unknown") == CATEGORICAL_POLICY
     assert "union" in merge_strategies() and "sum" in merge_strategies() and "length_weighted_mean" in merge_strategies()
 
@@ -55,6 +56,7 @@ def test_each_namespace_policy_works_on_its_real_colour_values() -> None:
         "coverage": (["bin_0"], ["bin_2"]),
         "entropy": (["bin_1"], ["bin_3"]),
         "edge_average": (["composition:cluster_0"], ["composition:cluster_1"]),
+        "edge_decaying": (["composition:cluster_0"], ["composition:cluster_1"]),
     }
     assert set(sample_values) == set(NAMESPACE_POLICIES)
     for ns, (left, right) in sample_values.items():

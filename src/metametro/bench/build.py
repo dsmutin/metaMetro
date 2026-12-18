@@ -353,7 +353,7 @@ def _finish_manifest(
     previous = destination / "manifest.yaml"
     if status == "built" and previous.is_file():
         written = read_yaml(previous)
-        for key in ("features", "gold_sha256", "composition_n_clusters", "edge_colouring"):
+        for key in ("features", "gold_sha256", "composition_n_clusters", "edge_colouring", "edge_decaying"):
             if written.get(key) is not None:
                 manifest[key] = written[key]
     write_yaml(destination / "manifest.yaml", manifest)
