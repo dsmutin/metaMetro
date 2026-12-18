@@ -65,7 +65,9 @@ def test_gold_and_bins_from_bench_without_amber_binary(tmp_path: Path) -> None:
         score_bench_binning,
     )
 
-    bench = Path("data/bench/synthetic_reads_2/inprocess/k8_len16_seed1")
+    from metametro.bench import build
+
+    bench = build("synthetic_reads_2", outdir=tmp_path / "bench").outdir
     seq_ids, gold = gold_from_bench(bench)
     assert len(seq_ids) == 7
     assert set(gold) == set(seq_ids)
@@ -88,7 +90,7 @@ def test_gold_and_bins_from_bench_without_amber_binary(tmp_path: Path) -> None:
         amber_scorer=fake_amber,
     )
     assert seen_calls == [(seq_ids, "composition_kmeans")]
-    assert scores["contig_f1"] == pytest.approx(4 / 7)
+    assert scores["contig_f1"] == pytest.approx(2 / 7)
     assert scores["amber_f1"] == pytest.approx(0.75)
 
     metrics_lines = (out / "metrics.tsv").read_text(encoding="utf-8").strip().splitlines()
