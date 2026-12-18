@@ -11,7 +11,7 @@ from metametro.baseline import run_pipeline
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse CLI arguments and run Contracts 1–7, ``benchbuild``, or ``benchfetch``."""
+    """Parse CLI arguments and run Contracts 1–7, ``benchbuild``, ``benchfetch``, or ``benchscore``."""
     args_in = list(sys.argv[1:] if argv is None else argv)
     if args_in and args_in[0] == "benchbuild":
         from metametro.bench.cli import main as benchbuild_main
@@ -21,10 +21,14 @@ def main(argv: list[str] | None = None) -> int:
         from metametro.bench.fetch_cli import main as benchfetch_main
 
         return benchfetch_main(args_in[1:])
+    if args_in and args_in[0] == "benchscore":
+        from metametro.bench.score_cli import main as benchscore_main
+
+        return benchscore_main(args_in[1:])
     parser = argparse.ArgumentParser(
         prog="metametro",
         description="Metagenomic assembly totally coloured graph representations (Contracts 1–7)",
-        epilog="Subcommands: benchbuild, benchfetch (see `metametro <subcommand> --help`)",
+        epilog="Subcommands: benchbuild, benchfetch, benchscore (see `metametro <subcommand> --help`)",
     )
     parser.add_argument("--version", action="store_true", help="print version and exit")
     parser.add_argument(
