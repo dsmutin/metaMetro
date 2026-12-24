@@ -27,8 +27,6 @@ from metametro.bench.data.universal.community import (
     load_pairs,
     lognormal_read_counts,
     megahit_coverage,
-    presence_f1,
-    r_squared,
     sequence_digest,
     rank_taxon,
     species_taxon,
@@ -836,7 +834,7 @@ def stage_compare() -> None:
     parents, ranks, scientific = _taxdump()
     truth = _truth(parents, ranks)
     metrics = [
-        "method\tgraph\tweight\tl1\tbray_curtis\tpearson\tspearman\tr2\tpresence_f1\tpresence_precision\tpresence_recall\tnode_f1\tnode_accuracy"
+        "method\tgraph\tweight\tl1\tbray_curtis\tpearson\tspearman\tr2\tpresence_f1\tpresence_precision\tpresence_recall\tjaccard\tnode_f1\tnode_accuracy"
     ]
     comparison = ["method\ttaxon_id\tname\ttruth\testimated"]
     read_methods = {
@@ -854,13 +852,13 @@ def stage_compare() -> None:
 
 
 def _metric_row(method, graph, weight, predicted, truth, node_scores) -> str:
-    from metamalevich.evaluate import abundance_scores
+    from metametro.bench.scoring.profiling.universal.abundance import abundance_scores
 
     scores = abundance_scores(predicted, truth)
-    presence = presence_f1(predicted, truth)
     node_f1 = "" if node_scores is None else f"{node_scores['f1']:.6g}"
     node_acc = "" if node_scores is None else f"{node_scores['accuracy']:.6g}"
     pearson = scores["pearson"]
+    r2 = scores["r2"]
     return "\t".join(
         [
             method,
@@ -870,10 +868,11 @@ def _metric_row(method, graph, weight, predicted, truth, node_scores) -> str:
             f"{scores['bray_curtis']:.6g}",
             "" if pearson is None else f"{pearson:.6g}",
             "" if scores["spearman"] is None else f"{scores['spearman']:.6g}",
-            "" if r_squared(pearson) is None else f"{r_squared(pearson):.6g}",
-            f"{presence['f1']:.6g}",
-            f"{presence['precision']:.6g}",
-            f"{presence['recall']:.6g}",
+            "" if r2 is None else f"{r2:.6g}",
+            f"{scores['presence_f1']:.6g}",
+            f"{scores['presence_precision']:.6g}",
+            f"{scores['presence_recall']:.6g}",
+            f"{scores['jaccard']:.6g}",
             node_f1,
             node_acc,
         ]

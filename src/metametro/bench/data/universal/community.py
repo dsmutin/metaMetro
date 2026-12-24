@@ -323,20 +323,14 @@ def species_taxon(taxon_id: int, parents: dict[int, int], ranks: dict[int, str])
 
 
 def r_squared(pearson: float | None) -> float | None:
-    """Square of the Pearson correlation. The sign of the correlation is discarded."""
-    if pearson is None:
-        return None
-    return pearson * pearson
+    """Square of the Pearson correlation (delegated to ``scoring.profiling.universal.abundance``)."""
+    from metametro.bench.scoring.profiling.universal.abundance import r_squared as _r_squared
+
+    return _r_squared(pearson)
 
 
 def presence_f1(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> dict[str, float]:
-    """Set F1 for taxa whose abundance is above ``minimum``. Taxon 0 is ignored."""
-    truth_ids = {taxon_id for taxon_id, value in truth.items() if taxon_id != 0 and value > minimum}
-    pred_ids = {taxon_id for taxon_id, value in predicted.items() if taxon_id != 0 and value > minimum}
-    tp = len(truth_ids & pred_ids)
-    fp = len(pred_ids - truth_ids)
-    fn = len(truth_ids - pred_ids)
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    return {"precision": precision, "recall": recall, "f1": f1, "tp": float(tp), "fp": float(fp), "fn": float(fn)}
+    """Set presence metrics (precision, recall, F1, Jaccard) delegated to ``scoring.profiling.universal.abundance``."""
+    from metametro.bench.scoring.profiling.universal.abundance import presence_scores
+
+    return presence_scores(predicted, truth, minimum=minimum)
