@@ -278,3 +278,12 @@ Beside the output, `taxdump/` holds a trimmed NCBI taxonomy cut from the `nodes.
 ## Readiness check
 
 `metametro.bench.check_ready(name, *, gtfs=None, root=None) -> list[str]` returns every missing prerequisite for building `name` with `execute=True` in one call: missing or changed pinned genomes (with the `metametro benchfetch <name>` command), missing external programs on `PATH`, broken pins, missing parent FASTA/reports for child community benchmarks, and `--gtfs` for `spb_ground_transit`. `metametro benchbuild` / `build(..., execute=True)` uses the same check and raises `ContractError` with that list when anything is missing.
+
+## Taxonomic read-binning scoring
+
+`metametro.bench.scoring.read_binning` (implemented in `metametro.bench.scoring.read_binning.universal.kraken2`) scores per-read taxonomic calls under the Kraken 2 evaluation contract (Wood et al. 2019; S5.4):
+
+- `load_taxdump_nodes(nodes_dmp)` reads an NCBI `nodes.dmp` file into `(parents, ranks)`.
+- `classify_read_call(predicted_taxid, true_taxid, parents, ranks, rank="species")` classifies a call against the true taxon at `rank` (`species`, `genus`, `family`, `order`, `class`, `phylum`, `domain`, or `superkingdom`) into `correct` (TP: exact match or descendant), `vague_ancestor` (VP: strict ancestor including root), `incorrect` (FP: any other classified taxon), or `unclassified` (FN: `0`, negative, or `None`).
+- `score_read_binning(predictions, truth, parents, ranks, rank="species", ...)` collapses `/1` and `/2` mate suffixes to one fragment (raising `ContractError` on conflicting mate calls) and computes `sensitivity = TP / total`, `ppv = TP / (TP + FP)` (excluding `vague_ancestor` from the PPV denominator), `f1`, and `coverage = (TP + FP + VP) / total` in a `ReadBinningScore`.
+- `parse_kraken2_read_calls(kraken2_output)` and `score_kraken2_output(kraken2_output, truth_tsv, genome_to_taxid, nodes_dmp, rank="species", truth_source="synthetic_truth")` score a Kraken 2 standard 5-column output file directly against `ground_truth/read_to_genome.tsv` or `reads/metadata.tsv`, skipping `ambiguous=yes` rows and recording `ambiguous_skipped`.
