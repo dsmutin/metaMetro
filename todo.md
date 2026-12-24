@@ -29,10 +29,12 @@ Check a box only after mandatory tests pass.
 - [x] GFA `dp`/`KC` coverage tag parsing and `coverage` quantile colouring (`#242`)
 - [x] Shannon sequence `entropy` quantile colouring registered before `decaying` (`#278`)
 - [x] `edge_average` edge colouring (`average` and `intersection` modes, non-gold only) (`#315`)
+- [x] Document `SOLVE_IDENTITIES` pin source and reject unknown colouring sets in `scripts/check_phage10_solve.py` (`#1282`, PR #5)
+- [x] `edge_decaying` edge colouring reusing `decaying_distributions` (`#202`, PR #6)
+- [x] `create-bench` skill (`#197`, PR #7)
+- [x] Document why `examples/graph_states`, `examples/roxel`, and `examples/spb_transit` are excluded from `full-tests` (`#209`, PR #8)
 
 ## Open / in review
 
-- [ ] Document `SOLVE_IDENTITIES` pin source and reject unknown colouring sets in `scripts/check_phage10_solve.py` (`#1282`, PR #5)
-- [ ] `edge_decaying` edge colouring reusing `decaying_distributions` (`#202`, PR #6)
-- [ ] `create-bench` skill (`#197`, PR #7) and building a new example benchmark once pair count, rank, and bioinfo tools are ready
-- [ ] Document why `examples/graph_states`, `examples/roxel`, and `examples/spb_transit` are excluded from `full-tests` (`#209`, PR #8)
+- [ ] Build a new example benchmark (`#197`, second part), waiting on decisions about pair count (50 or 25), rank (genus or family), and bioinfo tools
+
