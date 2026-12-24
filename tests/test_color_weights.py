@@ -130,3 +130,49 @@ def test_filter_drops_weights_of_removed_colours(tmp_path: Path) -> None:
     kept = filter_colours(weighted, color_ids=[int(ids["11"])])
     assert kept.color_weights
     assert {row["color_id"] for row in kept.color_weights} == {ids["11"]}
+
+
+def test_edit_removal_drops_weights_of_removed_targets(tmp_path: Path) -> None:
+    from metametro.edits import EditProposal, GraphEdit, apply_edit_proposal
+
+    weighted = colour_from_kraken2_file_weighted(_graph(), _kraken(tmp_path))
+    cdbg = cfa_to_cdbg(weighted)
+    assert cdbg.color_weights
+    unitig_id = cdbg.unitigs[0].unitig_id
+    edit = GraphEdit(
+        edit_id="d1",
+        operation="remove_node",
+        target=unitig_id,
+        secondary_target=None,
+        parameters={},
+        reason="test",
+        confidence=0.5,
+        model_id="fixture",
+        model_version="0",
+    )
+    updated = apply_edit_proposal(EditProposal(proposal_id="p1", edits=(edit,), source="test"), cdbg)
+    assert updated.color_weights == []
+
+
+def test_cgt_unitig_weight_is_mean_of_member_weights(tmp_path: Path) -> None:
+    weighted = colour_from_kraken2_file_weighted(_graph(), _kraken(tmp_path))
+    cdbg = cfa_to_cdbg(weighted)
+    cgt = cdbg_to_cgt(cdbg)
+    ids = {row["value"]: int(row["color_id"]) for row in weighted.colors or []}
+    column = {color_id: index for index, color_id in enumerate(cgt.color_ids)}
+    dense = {row["source_id"]: row["dense_id"] for row in cgt.mapping}
+    stored = {
+        (row["target_id"], int(row["color_id"])): float(row["weight"])
+        for row in weighted.color_weights or []
+        if row["target_type"] == "node"
+    }
+    checked = 0
+    for unitig in cdbg.unitigs:
+        for color_id in unitig.color_ids:
+            present = [stored[(m, color_id)] for m in unitig.members if (m, color_id) in stored]
+            expected = sum(present) / len(present) if present else 0.0
+            got = float(cgt.node_color_weights[dense[unitig.unitig_id], column[color_id]])
+            assert got == pytest.approx(expected, abs=1e-6)
+            checked += 1
+    assert checked > 0
+    assert ids

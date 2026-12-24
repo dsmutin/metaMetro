@@ -66,7 +66,7 @@ A CFA or CDBG directory may store colour weights in the optional file `color_wei
 
 `colour_from_kraken2_file_weighted` paints the same `kraken2` colours as `colour_from_kraken2_file` and writes each taxid's share of the sequence's hitlist k-mers, with unclassified k-mers (taxid 0) counted in the total. An edge gets the smaller of the two endpoint shares for each taxid both endpoints carry. Which colour an unclassified node gets is still open (#1356).
 
-`cfa_to_cdbg`, `cdbg_to_cfa`, and `colour_cfa` keep the weights. `filter_colours` and gold stripping drop weights whose colour left the target. `cdbg_to_cgt` writes `node_color_weights.npy` and `edge_color_weights.npy` when the file is present: a unitig weight is the mean of the weights of its CFA members that carry that colour, and a link weight is the stored edge weight, or 0 when none is stored.
+`cfa_to_cdbg`, `cdbg_to_cfa`, and `colour_cfa` keep the weights. `filter_colours` and gold stripping drop weights whose colour left the target. `cdbg_to_cgt` writes `node_color_weights.npy` and `edge_color_weights.npy` when the file is present: a unitig weight is the mean of the weights of its CFA members that carry that colour, and a link weight is the stored edge weight, or 0 when none is stored. Weights of internal unitig edges are kept in the file but have no row in CGT, because CGT edges are links.
 
 ### Colouring classes
 
