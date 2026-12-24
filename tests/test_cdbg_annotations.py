@@ -453,9 +453,10 @@ def test_annotation_sidecar_round_trip(tmp_path) -> None:
     plain = cfa_to_cdbg(chain_cfa())
     plain_dir = tmp_path / "plain"
     dump_cdbg(plain, plain_dir)
-    assert not (plain_dir / "annotations").exists()
     reloaded_plain = load_cdbg(plain_dir)
-    assert reloaded_plain.annotations == []
+    # Since #1359 the sidecar holds the numeric CFA columns carried by cfa_to_cdbg.
+    assert reloaded_plain.annotations
+    assert all(layer.namespace == "cfa" for layer in reloaded_plain.annotations)
     assert [unitig.unitig_id for unitig in reloaded_plain.unitigs] == [unitig.unitig_id for unitig in plain.unitigs]
 
     cdbg = _length_weight_cdbg()
@@ -505,8 +506,9 @@ def test_annotation_sidecar_round_trip(tmp_path) -> None:
         "n2": "genome_002",
     }
     dump_cdbg(cfa_to_cdbg(chain_cfa()), directory)
-    assert not (directory / "annotations").exists()
-    assert load_cdbg(directory).annotations == []
+    rewritten = load_cdbg(directory).annotations
+    assert rewritten
+    assert all(layer.namespace == "cfa" for layer in rewritten)
 
 
 def test_cgt_alignment_keeps_cfa_nodes_joinable() -> None:
@@ -598,7 +600,7 @@ def test_missing_annotation_target() -> None:
             dtype="float64",
             provenance=_provenance(cdbg),
         )
-    assert cdbg.annotations == []
+    assert [layer for layer in cdbg.annotations if layer.namespace != "cfa"] == []
 
 
 def test_incompatible_annotation_dtype() -> None:
@@ -626,7 +628,7 @@ def test_incompatible_annotation_dtype() -> None:
             kind="scalar",
             provenance=_provenance(cdbg),
         )
-    assert cdbg.annotations == []
+    assert [layer for layer in cdbg.annotations if layer.namespace != "cfa"] == []
 
 
 def test_annotation_overwrite_requires_replace() -> None:

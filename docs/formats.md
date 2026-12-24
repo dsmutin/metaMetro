@@ -136,7 +136,7 @@ u000003 → n000006
 
 with 7 CFA edges and 4 links. The bubble fixture does not merge, because every junction has degree other than 1.
 
-`CFA → CDBG → CFA` restores sequences, edge endpoints, edge ids, and colours. An omitted orientation is written back as `++`. If some restored edges have an overlap and others do not, conversion raises instead of dropping the column. Compaction does not copy numeric CFA columns and does not aggregate them. `cdbg_to_cfa` does not write the annotation sidecar back into CFA columns.
+`CFA → CDBG → CFA` restores sequences, edge endpoints, edge ids, and colours. An omitted orientation is written back as `++`. If some restored edges have an overlap and others do not, conversion raises instead of dropping the column. Since #1359, `cfa_to_cdbg` carries every declared numeric CFA column (`float` and `int`, nodes and edges) into the sidecar under the namespace `cfa`, one row per CFA node or CFA edge and with no aggregation. `cdbg_to_cfa` writes those rows back into CFA columns, so `coverage`, `gc`, and `entropy` survive the round trip. A numeric column is carried only when every row has a value. Other sidecar layers are not written back into CFA columns. A CDBG without `cfa` layers restores as before.
 
 ### Annotation sidecar
 

@@ -1,9 +1,9 @@
 """Expand a CDBG back to CFA using the stored mapping.
 
 The restored CFA keeps node and edge identifiers, sequences, connectivity,
-and colours. The CDBG annotation sidecar is not copied back into CFA
-columns. Join those values from the sidecar, or from the original CFA,
-through the mapping.
+and colours. Numeric CFA columns that ``cfa_to_cdbg`` carried in the
+``cfa`` sidecar namespace are written back into CFA columns (#1359).
+Other sidecar layers are not copied back; join them through the mapping.
 """
 
 from __future__ import annotations
@@ -120,7 +120,44 @@ def cdbg_to_cfa(cdbg: Cdbg) -> CfaGraph:
     restored.colouring_classes = None if cdbg.colouring_classes is None else [dict(row) for row in cdbg.colouring_classes]
     restored.color_relations = None if cdbg.color_relations is None else [dict(row) for row in cdbg.color_relations]
     restored.color_weights = None if cdbg.color_weights is None else [dict(row) for row in cdbg.color_weights]
+    _restore_numeric_columns(restored, cdbg)
     return restored
+
+
+def _restore_numeric_columns(restored: CfaGraph, cdbg: Cdbg) -> None:
+    """Write CFA columns carried in the ``cfa`` sidecar namespace back (#1359)."""
+    layers = [
+        layer
+        for layer in cdbg.annotations
+        if layer.namespace == "cfa" and layer.kind == "scalar" and layer.dtype in {"float64", "int64"}
+    ]
+    if not layers:
+        return
+    node_rows = {row["node_id"]: row for row in restored.nodes}
+    edge_rows = {row["edge_id"]: row for row in restored.edges}
+    features = restored.metadata["features"]
+    for layer in layers:
+        if layer.target_type == "internal_node":
+            rows, header, declared, kind = node_rows, restored.node_header, features["node"], "int" if layer.dtype == "int64" else "float"
+        elif layer.target_type in {"internal_edge", "edge"}:
+            rows, header, declared, kind = edge_rows, restored.edge_header, features["edge"], "int" if layer.dtype == "int64" else "float"
+        else:
+            continue
+        column = layer.feature
+        if column in {"node_id", "edge_id", "source", "target", "orientation", "color_set", "overlap"}:
+            continue
+        for target_id, value in zip(layer.target_ids.tolist(), layer.values.tolist()):
+            row = rows.get(str(target_id))
+            if row is None:
+                continue
+            row[column] = str(int(value)) if layer.dtype == "int64" else repr(float(value))
+        if all(column in row for row in rows.values()):
+            declared[column] = kind
+            if column not in header:
+                header.append(column)
+        else:
+            for row in rows.values():
+                row.pop(column, None)
 
 
 def _endpoint_node(rows: list, *, start: bool) -> str:

@@ -87,7 +87,7 @@ Current behaviour: CFA `edges.tsv` and CDBG links store `orientation` (`++`, `+-
 
 The call asked to bring transformation discrepancies to one consistent form.
 
-Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge ids, and colours, but does not copy numeric CFA columns such as `coverage`, `gc`, and `entropy`. This is documented as intended in [formats.md](formats.md); such values can be carried in the annotation sidecar, which `cdbg_to_cfa` does not write back into CFA columns. #1359 describes or unifies this. The full list of discrepancies found by Artem is unknown until his #1278 document is available.
+Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge ids, and colours, but does not copy numeric CFA columns such as `coverage`, `gc`, and `entropy`. Since #1359 this is fixed: `cfa_to_cdbg` carries declared numeric CFA columns into the sidecar under the namespace `cfa`, and `cdbg_to_cfa` writes them back (see [formats.md](formats.md)). The full list of discrepancies found by Artem is unknown until his #1278 document is available.
 
 ## 8. Open decisions
 

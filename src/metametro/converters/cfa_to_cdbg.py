@@ -200,7 +200,7 @@ def cfa_to_cdbg(cfa: CfaGraph) -> Cdbg:
         metadata["k"] = k
     if len(overlaps_used) == 1:
         metadata["overlap"] = next(iter(overlaps_used))
-    return Cdbg(
+    cdbg = Cdbg(
         metadata=metadata,
         k=k,
         unitigs=unitigs,
@@ -212,6 +212,8 @@ def cfa_to_cdbg(cfa: CfaGraph) -> Cdbg:
         color_relations=None if cfa.color_relations is None else [dict(row) for row in cfa.color_relations],
         color_weights=None if cfa.color_weights is None else [dict(row) for row in cfa.color_weights],
     )
+    _carry_numeric_columns(cdbg, cfa)
+    return cdbg
 
 
 def _compact(supers: dict[str, _Super]) -> None:
@@ -262,3 +264,50 @@ def _merge(supers: dict[str, _Super], representative: str, target: str, edge_id:
             if edge["target"] == target:
                 edge["target"] = representative
     del supers[target]
+
+
+CFA_COLUMN_NAMESPACE = "cfa"
+
+
+def _carry_numeric_columns(cdbg: Cdbg, cfa: CfaGraph) -> None:
+    """Store complete numeric CFA columns in the annotation sidecar (#1359).
+
+    Only declared ``float`` and ``int`` columns are copied, one row per CFA
+    node or CFA edge, with no aggregation. A column with a blank cell is not
+    copied, because the sidecar refuses to impute values.
+    """
+    from metametro.formats.cdbg.annotations import transfer_annotations
+
+    features = cfa.metadata.get("features") or {}
+
+    def complete(table: str, rows: list[dict[str, str]]) -> list[str]:
+        declared = features.get(table) or {}
+        if not isinstance(declared, dict):
+            return []
+        return [
+            name
+            for name, kind in declared.items()
+            if kind in {"float", "int"} and rows and all(str(row.get(name, "")).strip() != "" for row in rows)
+        ]
+
+    node_columns = complete("node", cfa.nodes)
+    edge_columns = complete("edge", cfa.edges)
+    if not node_columns and not edge_columns:
+        return
+    from metametro import __version__
+    transfer_annotations(
+        cdbg,
+        cfa,
+        namespace=CFA_COLUMN_NAMESPACE,
+        provenance={
+            "source": "metametro",
+            "method": "cfa_to_cdbg",
+            "version": str(__version__),
+            "parameters": {},
+            "parent_graph_id": str(cdbg.metadata.get("graph_id", "")),
+            "parent_schema_version": str(cdbg.metadata.get("schema_version", "")),
+            "parent_contract_version": str(cdbg.metadata.get("contract_version", "")),
+        },
+        node_columns=node_columns,
+        edge_columns=edge_columns,
+    )
