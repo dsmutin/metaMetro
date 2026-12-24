@@ -13,7 +13,7 @@ Each stage is a contract. The implementation underneath it is not. Contract vers
 | 7 DS on CGT | `ds_on_cgt` | 1.0 | Graph analysis |
 | Colour filter (not a stage) | `filter_colours` | 1.0 | Colour subset on a CFA, CDBG, or CGT; see "Colour filter" below |
 
-Colouring is a CFA operation. Other measurements may be copied onto the CDBG annotation sidecar after compaction; that copy is not part of Contract 5 and does not change topology. CDBG owns compacted topology. CGT owns the dense numeric arrays used at runtime. The sidecar is not a fourth graph format and it is not a CGT matrix. Downstream analysis still sees the CGT API.
+Colouring is a CFA operation. Other measurements may be copied onto the CDBG annotation sidecar after compaction; that copy is not part of Contract 5 and does not change topology. CDBG owns compacted topology. CGT owns the dense numeric arrays used at runtime. The sidecar is not a fourth graph format and it is not a CGT matrix. Downstream analysis still sees the CGT API. For downstream tools (#1360), the bench directory is the exchange unit: CDBG (ToCUMG) is the primary graph output (Contract 5), CGT is the primary ML/GNN output (Contracts 6–7), and CFA remains the semantic source of truth. Only non-gold colour layers (and their optional weights, classes, and relations) enter downstream solvers; `gold_namespaces` in `manifest.yaml` live in `ground_truth/` for scoring only (see [manifest.md](manifest.md) §6).
 
 Identity that must survive:
 
