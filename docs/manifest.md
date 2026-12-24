@@ -39,14 +39,14 @@ Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`
 
 ## 4. Adapter and colouring classes (#1278)
 
-#1278 asks for universal classes of adapters and node colourings. None of them exists as a declared class in the code yet; implementing them is #1354. The mapping below records how current namespaces relate to the classes. It is a proposal for review, not a decision.
+#1278 asks for universal classes of adapters and node colourings. They are declared in the optional file `colouring_classes.tsv` (#1354, see `docs/formats.md`, "Colouring classes"). The mapping below records how current namespaces relate to the classes. It is a proposal for review, not a decision.
 
 | Class | Meaning | Current namespaces (proposed mapping) | State |
 | --- | --- | --- | --- |
-| One colouring per node | Each node gets at most one colour in the namespace | `composition_kmeans`, `coverage`, `entropy` give one bin or cluster per node, but nothing enforces "at most one" | not declared |
-| Set of unrelated categorical colourings | A node gets any number of categories with no relation between them | `sample`, `accession`, and the set model used by every namespace today | behaves this way, not declared |
-| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `taxon` values are taxids, but `colors.tsv` stores no parent/child links | no relation stored |
-| Dictionary | A node carries key → value entries | none | not present |
+| One colouring per node | Each node gets at most one colour in the namespace | `composition_kmeans`, `coverage`, `entropy` give one bin or cluster per node; `single` enforces "at most one" once declared | declared as `single` when the file says so |
+| Set of unrelated categorical colourings | A node gets any number of categories with no relation between them | `sample`, `accession`, and the set model used by every namespace today | declared as `unrelated_set` when the file says so |
+| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `taxon` values are taxids; parent/child links go in `color_relations.tsv` | relations stored when the file is written |
+| Dictionary | A node carries key → value entries | namespaces whose colour values are `key=value` | declared as `dictionary` when the file says so |
 | Other classes | Only if the biology needs them | — | **open** |
 
 For the graph-linked class, #1354 adds a representation of relations between colours (parent/child).
