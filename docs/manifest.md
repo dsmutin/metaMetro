@@ -117,5 +117,6 @@ Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge id
 | Output format for downstream tools | #1360 | documented in 0.35.1; downstream check in #1279 |
 | `library_id` and library technology metadata | #1361 | done in 0.36.0 |
 | Taxonomic read-binning scoring (Kraken 2 contract) | #1362 | done in 0.37.0 |
+| Profiling Jaccard and unified profiling metrics | #1363 | done in 0.38.0 |
 | Adapter and colouring classes, including any further class | #1354 | — |
 | Approval of this manifest | #1279 | dsmutin |
