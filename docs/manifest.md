@@ -27,7 +27,7 @@ CFA edge → CDBG link or internal edge → CGT CSR slot (links only)
 
 The seven contracts are: genome → metagenome; metagenome → graph; graph → CFA; colouring; CFA → CDBG; CDBG → CGT; analysis on CGT.
 
-Ground truth lives in `ground_truth/`, outside `identity.sha256`, under its own gold hash. A bench target (taxon; `transport_type`/`route` on transit benches) never becomes a colour.
+Ground truth is stored in `ground_truth/` and checked by `gold.sha256`. Gold labels moved off the graph are also part of `identity.sha256`, so two builds with different gold labels differ in identity. `taxon_membership.tsv`, `taxon_values.tsv`, and `bubbles.tsv` change only `gold.sha256` and leave the identity as it is. A bench target (taxon; `transport_type`/`route` on transit benches) never becomes a colour.
 
 ## 3. Colourings today
 
@@ -45,7 +45,7 @@ Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`
 | --- | --- | --- | --- |
 | One colouring per node | Each node gets at most one colour in the namespace | `composition_kmeans`, `coverage`, `entropy` give one bin or cluster per node, but nothing enforces "at most one" | not declared |
 | Set of unrelated categorical colourings | A node gets any number of categories with no relation between them | `sample`, `accession`, and the set model used by every namespace today | behaves this way, not declared |
-| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy or an LCA graph | `kraken2`, `kaiju`, `taxon` values are taxids, but `colors.tsv` stores no parent/child links | no relation stored |
+| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `taxon` values are taxids, but `colors.tsv` stores no parent/child links | no relation stored |
 | Dictionary | A node carries key → value entries | none | not present |
 | Other classes | Only if the biology needs them | — | **open** |
 
