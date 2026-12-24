@@ -11,6 +11,7 @@ from typing import Sequence
 
 from metametro.bench.colourings import colouring_namespace
 from metametro.bench.features import DEFAULT_K, node_feature_layer
+from metametro.bench.spec import LibrarySpec
 from metametro.contracts.colour_filter import filter_colours
 from metametro.contracts.colouring import GOLD_NAMESPACES
 from metametro.converters.cdbg_to_cgt import cdbg_to_cgt
@@ -67,6 +68,32 @@ def bench_gold_namespaces(outdir: Path) -> frozenset[str]:
             ]
         )
     return GOLD_NAMESPACES | frozenset(str(name) for name in manifest["gold_namespaces"] or [])
+
+
+def bench_libraries(outdir: str | Path) -> tuple[LibrarySpec, ...]:
+    """Return sequencing libraries declared in ``manifest.yaml`` (#1361).
+
+    Legacy benches without ``manifest.yaml`` or without a ``libraries`` key
+    return an empty tuple rather than failing.
+    """
+    path = Path(outdir) / "manifest.yaml"
+    if not path.is_file():
+        return ()
+    manifest = read_yaml(path) or {}
+    raw = manifest.get("libraries")
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ContractError([f"{path} libraries must be a list"])
+    libs: list[LibrarySpec] = []
+    seen: set[str] = set()
+    for item in raw:
+        spec = LibrarySpec.from_manifest_dict(item)
+        if spec.library_id in seen:
+            raise ContractError([f"{path} has duplicate library_id: {spec.library_id!r}"])
+        seen.add(spec.library_id)
+        libs.append(spec)
+    return tuple(libs)
 
 
 def _reject_gold(outdir: Path, namespaces: Sequence[str] | None) -> frozenset[str]:

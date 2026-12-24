@@ -10,8 +10,10 @@ from metametro.bench.ground_truth import (
     load_bench_gold_cgt,
 )
 from metametro.bench.registry import canonical_gold, canonical_identity, list_specs, resolve
+from metametro.bench.spec import LibrarySpec
 from metametro.bench.select import (
     bench_gold_namespaces,
+    bench_libraries,
     load_bench_cdbg,
     load_bench_cfa,
     load_bench_cgt,
@@ -23,7 +25,9 @@ __all__ = [
     "BuildResult",
     "GoldBubble",
     "GoldLabels",
+    "LibrarySpec",
     "bench_gold_namespaces",
+    "bench_libraries",
     "build",
     "canonical_gold",
     "canonical_identity",

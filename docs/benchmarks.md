@@ -31,7 +31,7 @@ It is relative to the root of the MetaMetro checkout, not to the current directo
 | `genomes/`, `reads/` | Read benchmarks (`bubble_reads_2`, `synthetic_reads_2`): the simulated genomes and the reads with their metadata |
 | `contract/` | Community and external benchmarks: the accession pin or tool parameters |
 | `work/` | Community and external benchmarks after download and assembly: downloads, assembly, classifier databases and outputs |
-| `manifest.yaml` | Bench name, `colourings` (the colourings applied, in order), `gold_namespaces` (the bench's declared gold set), `gold_sha256`, identity; on an assembled NCBI community also `tools`, the `--version` line of megahit, kraken2, kaiju, minimap2, and samovar (`absent` when not on `PATH`), also written to `work/commands.log`. Not part of the identity |
+| `manifest.yaml` | Bench name, `colourings` (the colourings applied, in order), `gold_namespaces` (the bench's declared gold set), `libraries` (on read-based benches: list of `{library_id, technology, layout?, sample_id?}` entries, readable via `bench_libraries`, #1361), `gold_sha256`, identity; on an assembled NCBI community also `tools`, the `--version` line of megahit, kraken2, kaiju, minimap2, and samovar (`absent` when not on `PATH`), also written to `work/commands.log`. Not part of the identity |
 | `identity.sha256` | Digest of sequences, topology, colour sets, and the gold labels moved to `ground_truth/` |
 | `gold.sha256` | `sha256sum` lines for every file under `ground_truth/`; its digest is `gold_sha256` in `manifest.yaml`. Not part of the identity (see [gold digest](#gold-digest)) |
 

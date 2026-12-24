@@ -13,7 +13,7 @@ from pathlib import Path
 
 from metametro.bench.data.universal.community import iss_key, load_pairs, lognormal_read_counts
 from metametro.bench.paths import repo_root
-from metametro.bench.spec import BenchSpec
+from metametro.bench.spec import BenchSpec, LibrarySpec
 from metametro.errors import ContractError
 from metametro.tables import write_yaml
 
@@ -54,6 +54,7 @@ def community_specs() -> dict[str, BenchSpec]:
             domain_count=domains,
             k=0,
             parent=parent,
+            libraries=(LibrarySpec(library_id="lib_1", technology="illumina", layout="PE"),),
         )
     return specs
 
@@ -76,6 +77,7 @@ def external_specs() -> dict[str, BenchSpec]:
             total_reads=400,
             pair_count=5,
             k=21,
+            libraries=(LibrarySpec(library_id="lib_1", technology="illumina", layout="PE"),),
         ),
         "phage_species_5_x10": BenchSpec(
             name="phage_species_5_x10",
@@ -90,6 +92,7 @@ def external_specs() -> dict[str, BenchSpec]:
             total_reads=4000,
             pair_count=5,
             k=21,
+            libraries=(LibrarySpec(library_id="lib_1", technology="illumina", layout="PE"),),
         ),
         "roxel": BenchSpec(
             name="roxel",

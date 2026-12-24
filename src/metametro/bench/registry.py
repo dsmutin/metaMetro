@@ -14,7 +14,7 @@ from metametro.bench.data.universal.inprocess import (
     prepare_mock_chain,
     prepare_synthetic_reads_2,
 )
-from metametro.bench.spec import BenchSpec
+from metametro.bench.spec import BenchSpec, LibrarySpec
 from metametro.formats.cfa.model import CfaGraph
 from metametro.bench.colourings import BuildContext
 from pathlib import Path
@@ -88,6 +88,7 @@ SPECS: dict[str, BenchSpec] = {
         scoring=("assembly",),
         kind="inprocess",
         gold_namespaces=("taxon", "genome", "accession"),
+        libraries=(LibrarySpec(library_id="lib_1", technology="synthetic", layout="SE"),),
         legacy_names=("bubbleblower_reads",),
     ),
     "mock_bubble": BenchSpec(
@@ -122,6 +123,7 @@ SPECS: dict[str, BenchSpec] = {
         scoring=("assembly", "profiling"),
         kind="inprocess",
         gold_namespaces=("taxon", "genome", "accession"),
+        libraries=(LibrarySpec(library_id="lib_1", technology="synthetic", layout="SE"),),
     ),
 }
 

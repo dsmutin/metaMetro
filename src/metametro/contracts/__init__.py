@@ -8,6 +8,7 @@ from metametro.contracts.assembly import (
     fastg_to_cfa,
     gfa_to_cfa,
     load_genomes,
+    load_read_metadata,
     read_fastq,
     simulate_metagenome,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "decaying_distributions",
     "kmeans_onehot",
     "load_genomes",
+    "load_read_metadata",
     "flye_command",
     "megahit_command",
     "minimap2_command",

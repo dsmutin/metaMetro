@@ -346,6 +346,8 @@ def _finish_manifest(
         "scoring": list(spec.scoring),
         "gold_namespaces": list(spec.gold_namespaces),
     }
+    if spec.libraries:
+        manifest["libraries"] = [lib.to_manifest_dict() for lib in spec.libraries]
     if requested != spec.name:
         manifest["requested_name"] = requested
     if tools is not None:
@@ -356,6 +358,8 @@ def _finish_manifest(
         for key in ("features", "gold_sha256", "composition_n_clusters", "edge_colouring", "edge_decaying"):
             if written.get(key) is not None:
                 manifest[key] = written[key]
+        if "libraries" not in manifest and written.get("libraries") is not None:
+            manifest["libraries"] = written["libraries"]
     write_yaml(destination / "manifest.yaml", manifest)
 
 
