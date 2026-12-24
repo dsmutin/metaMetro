@@ -70,3 +70,4 @@ class Cdbg:
     annotations: list = field(default_factory=list)
     colouring_classes: list[dict[str, str]] | None = None
     color_relations: list[dict[str, str]] | None = None
+    color_weights: list[dict[str, str]] | None = None

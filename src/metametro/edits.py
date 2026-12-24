@@ -166,6 +166,9 @@ def apply_edit_proposal(proposal: EditProposal, cdbg: Cdbg) -> Cdbg:
     for edit in proposal.edits:
         if edit.operation in {"change_node_annotation", "change_edge_annotation", "reassign_label", "mark_suspicious"}:
             _apply_annotation_edit(edited, proposal, edit)
+    from metametro.contracts.color_weights import drop_weights_outside_colours
+
+    drop_weights_outside_colours(edited, kind="cdbg")
     validate_cdbg(edited)
     validate_edit_application(proposal, cdbg, edited)
     return edited

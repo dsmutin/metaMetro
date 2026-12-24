@@ -119,6 +119,7 @@ def cdbg_to_cfa(cdbg: Cdbg) -> CfaGraph:
     )
     restored.colouring_classes = None if cdbg.colouring_classes is None else [dict(row) for row in cdbg.colouring_classes]
     restored.color_relations = None if cdbg.color_relations is None else [dict(row) for row in cdbg.color_relations]
+    restored.color_weights = None if cdbg.color_weights is None else [dict(row) for row in cdbg.color_weights]
     return restored
 
 

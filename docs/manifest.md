@@ -56,10 +56,10 @@ For the graph-linked class, #1354 adds a representation of relations between col
 #1278 asks for one persistent structure that can hold any colouring variant.
 
 - Colour sets exist in all three formats: `color_set` cells in CFA and CDBG, and membership masks `node_colors.npy` / `edge_colors.npy` in CGT.
-- A weight channel exists only in CGT: optional `node_color_weights.npy` and `edge_color_weights.npy`, float32 scores on the same colour columns. Only `cgt_from_csr` fills it. CFA and CDBG have no weight channel.
-- The Kraken2 parser reads hitlist k-mer counts and discards them (`src/metametro/contracts/classifiers.py`), so no Kraken2 or Kaiju weight is stored.
+- A weight channel exists in CGT: optional `node_color_weights.npy` and `edge_color_weights.npy`, float32 scores on the same colour columns. CFA and CDBG store weights in the optional file `color_weights.tsv` (#1355), and `cdbg_to_cgt` copies them into the CGT channel.
+- `parse_kraken2_hits` keeps the hitlist k-mer counts, and `colour_from_kraken2_file_weighted` stores each taxid's share of the hitlist as its weight (#1355). The plain `colour_from_kraken2_file` still stores colours only. Kaiju stores no weight.
 
-Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355.
+Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355. #1355 stores them in the optional file `color_weights.tsv` (see `docs/formats.md`, "Colour weights") and carries them into the CGT weight arrays.
 
 ## 6. Output format for downstream tools
 
@@ -75,7 +75,7 @@ Current behaviour:
 
 - All hitlist taxa are taken. Done.
 - An empty hitlist leaves the node without a colour; taxid 0 is dropped. On `phage_species_5_x10` this affects 89 of 983 sequences. `tests/test_colour_methods.py` pins the empty list. **Open:** colour 0 or no colour is decision #1356, implemented afterwards in #1357.
-- Weights are not stored (#1355).
+- Weights are stored in `color_weights.tsv` by the weighted Kraken2 colouring (#1355).
 
 ### 7.2 Edge orientation
 

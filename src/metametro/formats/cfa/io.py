@@ -7,6 +7,7 @@ from pathlib import Path
 from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
 from metametro.formats.cfa.validator import validate_cfa
+from metametro.contracts.color_weights import dump_color_weights, load_color_weights
 from metametro.contracts.colouring_classes import dump_colouring_classes, load_colouring_classes
 from metametro.tables import read_tsv, read_yaml, write_tsv, write_yaml
 
@@ -83,6 +84,7 @@ def load_cfa(path: str | Path, *, validate: bool = True) -> CfaGraph:
         edge_header=edge_header,
     )
     graph.colouring_classes, graph.color_relations = load_colouring_classes(root)
+    graph.color_weights = load_color_weights(root)
     if validate:
         validate_cfa(graph)
     return graph
@@ -104,3 +106,4 @@ def dump_cfa(graph: CfaGraph, path: str | Path) -> None:
         header = list(graph.labels[0].keys()) if graph.labels else ["label_id", "namespace", "value"]
         write_tsv(root / "labels.tsv", header, graph.labels)
     dump_colouring_classes(graph, root)
+    dump_color_weights(graph, root)

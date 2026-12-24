@@ -249,6 +249,36 @@ def cdbg_to_cgt(
         metadata["node_annotation_features"] = list(node_ann_names)
     if edge_ann_names:
         metadata["edge_annotation_features"] = list(edge_ann_names)
+    node_color_weights = edge_color_weights = None
+    stored = getattr(cdbg, "color_weights", None)
+    if stored is not None:
+        by_target: dict[tuple[str, str], dict[int, float]] = {}
+        for row in stored:
+            key = (str(row["target_type"]).strip(), str(row["target_id"]).strip())
+            by_target.setdefault(key, {})[int(row["color_id"])] = float(row["weight"])
+        node_color_weights = np.zeros(node_colors.shape, dtype=np.float32)
+        for unitig in unitigs:
+            unitig_members = list(members.get(unitig.unitig_id, unitig.members))
+            out_row = dense[unitig.unitig_id]
+            for color_id in unitig.color_ids:
+                if color_id not in column:
+                    continue
+                values = [
+                    by_target.get(("node", member), {}).get(color_id)
+                    for member in unitig_members
+                ]
+                present = [v for v in values if v is not None]
+                if present:
+                    node_color_weights[out_row, column[color_id]] = sum(present) / len(present)
+        edge_color_weights = np.zeros(edge_colors.shape, dtype=np.float32)
+        for slot, index in enumerate(order):
+            link = cdbg.links[index]
+            for color_id in link.color_ids:
+                if color_id in column:
+                    value = by_target.get(("edge", link.link_id), {}).get(color_id)
+                    if value is not None:
+                        edge_color_weights[slot, column[color_id]] = value
+
     mapping = [
         {
             "dense_id": dense[unitig.unitig_id],
@@ -267,6 +297,8 @@ def cdbg_to_cgt(
         edge_labels=edge_y,
         node_colors=node_colors,
         edge_colors=edge_colors,
+        node_color_weights=node_color_weights,
+        edge_color_weights=edge_color_weights,
         mapping=mapping,
         color_ids=palette,
     )
