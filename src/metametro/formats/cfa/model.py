@@ -28,6 +28,8 @@ class CfaGraph:
     colors: list[dict[str, str]] | None = None
     labels: list[dict[str, str]] | None = None
     node_header: list[str] = field(default_factory=lambda: ["node_id"])
+    colouring_classes: list[dict[str, str]] | None = None
+    color_relations: list[dict[str, str]] | None = None
     edge_header: list[str] = field(default_factory=lambda: ["edge_id", "source", "target"])
 
     def node_ids(self) -> list[str]:

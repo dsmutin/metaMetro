@@ -1,0 +1,101 @@
+# MetaMetro manifest (draft)
+
+> **Draft, not approved.** This draft was prepared for tracker task #1353 from the requirements of #1278 and the call of 14 December 2026 between Artem Shilkin and Daniil Smutin. It does not replace the constitution document that Artem (ashilkin) was asked to write for #1278. It becomes binding only after the review in #1279 and a decision by dsmutin. Items marked **open** wait for a decision and are not settled here.
+
+It describes the architecture and the expected behaviour of MetaMetro as of `main` 0.32.0, and states where the current code differs from #1278. File layouts are in [formats.md](formats.md), the seven contracts in [contracts.md](contracts.md), and implementation notes in [implementation.md](implementation.md).
+
+## 1. Purpose
+
+MetaMetro keeps one identity from genome and read, through an assembly graph, to a tensor a graph model can train on. Downstream tools (BubbleBlower, metaMalevich, ParaGVAE) read MetaMetro graphs and colourings. They do not implement their own colourings or keep a second benchmark tree ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+## 2. Architecture
+
+One assembly graph is stored in three representations:
+
+| Format | Role |
+| --- | --- |
+| CFA | Canonical exchange format and semantic source of truth: nodes, sequences, edges, colours, labels. |
+| CDBG | ToCUMG, a totally coloured universal metagenomic graph. Non-branching paths are compacted into unitigs; every CFA node and edge stays recoverable through `mapping.tsv`. An optional annotation sidecar holds measurements that are not topology. |
+| CGT | Coloured graph tensor: CSR adjacency and aligned numeric arrays. DNA stays on the CDBG. Features, labels, and colours are separate arrays. |
+
+The identity chain every stage must preserve:
+
+```text
+genome → read → CFA node → CDBG unitig → CGT dense id → analysis result
+CFA edge → CDBG link or internal edge → CGT CSR slot (links only)
+```
+
+The seven contracts are: genome → metagenome; metagenome → graph; graph → CFA; colouring; CFA → CDBG; CDBG → CGT; analysis on CGT.
+
+Ground truth is stored in `ground_truth/` and checked by `gold.sha256`. Gold labels moved off the graph are also part of `identity.sha256`, so two builds with different gold labels differ in identity. `taxon_membership.tsv`, `taxon_values.tsv`, and `bubbles.tsv` change only `gold.sha256` and leave the identity as it is. A bench target (taxon; `transport_type`/`route` on transit benches) never becomes a colour.
+
+## 3. Colourings today
+
+A colour is a set of integer ids defined in `colors.tsv` (`color_id`, `namespace`, `value`). Nodes and edges are coloured separately, and each colouring writes one namespace. Combination is always named: `replace`, `merge`, `intersect`, `subtract`.
+
+`ColouringPolicy` declares the value kind of a namespace (`categorical`, `discrete`, `weighted`) and its split and merge rules. It does not describe the adapter classes in section 4.
+
+Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`, `kaiju`, `decaying`, `read_accession`, `coverage`, `entropy`, `edge_average`, `edge_decaying`.
+
+## 4. Adapter and colouring classes (#1278)
+
+#1278 asks for universal classes of adapters and node colourings. They are declared in the optional file `colouring_classes.tsv` (#1354, see `docs/formats.md`, "Colouring classes"). The mapping below records how current namespaces relate to the classes. It is a proposal for review, not a decision.
+
+| Class | Meaning | Current namespaces (proposed mapping) | State |
+| --- | --- | --- | --- |
+| One colouring per node | Each node gets at most one colour in the namespace | `composition_kmeans`, `coverage`, `entropy` give one bin or cluster per node; `single` enforces "at most one" once declared | declared as `single` when the file says so |
+| Set of unrelated categorical colourings | A node gets any number of categories with no relation between them | `sample`, `accession`, and the set model used by every namespace today | declared as `unrelated_set` when the file says so |
+| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `taxon` values are taxids; parent/child links go in `color_relations.tsv` | relations stored when the file is written |
+| Dictionary | A node carries key → value entries | namespaces whose colour values are `key=value` | declared as `dictionary` when the file says so |
+| Other classes | Only if the biology needs them | — | **open** |
+
+For the graph-linked class, #1354 adds a representation of relations between colours (parent/child).
+
+## 5. Persistent data structure for colourings
+
+#1278 asks for one persistent structure that can hold any colouring variant.
+
+- Colour sets exist in all three formats: `color_set` cells in CFA and CDBG, and membership masks `node_colors.npy` / `edge_colors.npy` in CGT.
+- A weight channel exists only in CGT: optional `node_color_weights.npy` and `edge_color_weights.npy`, float32 scores on the same colour columns. Only `cgt_from_csr` fills it. CFA and CDBG have no weight channel.
+- The Kraken2 parser reads hitlist k-mer counts and discards them (`src/metametro/contracts/classifiers.py`), so no Kraken2 or Kaiju weight is stored.
+
+Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355.
+
+## 6. Output format for downstream tools
+
+CFA, CDBG, and CGT are all documented, and downstream tools load a bench through `load_bench_cdbg(bench_dir, namespaces=...)` or the CFA/CGT loaders and select namespaces. No document states which format, and which colour layers, is the output downstream tools must rely on. Fixing that is #1360, and the check that downstream tools follow it (#1279) comes after the manifest is approved.
+
+## 7. Decisions of the 14 December 2026 call
+
+### 7.1 Kraken colouring
+
+The call agreed that Kraken colouring takes every taxon from the hitlist, that an empty hitlist gives 0, and that a weight for each colour can be added. Other schemes are allowed; which scheme a downstream tool uses is its choice.
+
+Current behaviour:
+
+- All hitlist taxa are taken. Done.
+- An empty hitlist leaves the node without a colour; taxid 0 is dropped. On `phage_species_5_x10` this affects 89 of 983 sequences. `tests/test_colour_methods.py` pins the empty list. **Open:** colour 0 or no colour is decision #1356, implemented afterwards in #1357.
+- Weights are not stored (#1355).
+
+### 7.2 Edge orientation
+
+On the call, edge orientation was judged biologically meaningless for a DNA metagenome graph, because the complementary strand runs the other way; it would matter for a metatranscriptome graph.
+
+Current behaviour: CFA `edges.tsv` and CDBG links store `orientation` (`++`, `+-`, `-+`, `--`), compaction uses it, and CDBG → CGT drops it. BubbleBlower reads link orientation, so removing it is a breaking change for a downstream tool. **Open:** remove it, with a migration plan for BubbleBlower, or keep it as metadata. Decision #1358.
+
+### 7.3 Transformation discrepancies
+
+The call asked to bring transformation discrepancies to one consistent form.
+
+Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge ids, and colours, but does not copy numeric CFA columns such as `coverage`, `gc`, and `entropy`. This is documented as intended in [formats.md](formats.md); such values can be carried in the annotation sidecar, which `cdbg_to_cfa` does not write back into CFA columns. #1359 describes or unifies this. The full list of discrepancies found by Artem is unknown until his #1278 document is available.
+
+## 8. Open decisions
+
+| Item | Task | Owner |
+| --- | --- | --- |
+| Empty Kraken hitlist: colour 0 or no colour | #1356, then #1357 | dsmutin |
+| Edge orientation: remove or keep as metadata | #1358 | dsmutin |
+| Numeric CFA columns across compaction | #1359 | — |
+| Output format for downstream tools | #1360 | — |
+| Adapter and colouring classes, including any further class | #1354 | — |
+| Approval of this manifest | #1279 | dsmutin |

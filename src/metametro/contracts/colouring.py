@@ -116,6 +116,8 @@ def colour_cfa(
         node_header=node_header,
         edge_header=edge_header,
     )
+    graph.colouring_classes = None if cfa.colouring_classes is None else [dict(row) for row in cfa.colouring_classes]
+    graph.color_relations = None if cfa.color_relations is None else [dict(row) for row in cfa.color_relations]
     validate_cfa(graph)
     return graph
 

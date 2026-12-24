@@ -28,6 +28,7 @@ from pathlib import Path
 from metametro.contracts.colouring import GOLD_NAMESPACES, paint_namespace
 from metametro.converters.cdbg_to_cgt import cdbg_to_cgt
 from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+from metametro.contracts.colouring_classes import drop_relations_outside_palette
 from metametro.errors import ContractError
 from metametro.formats.cfa.io import load_cfa
 from metametro.formats.cfa.model import CfaGraph
@@ -103,6 +104,7 @@ def split_gold(
             if isinstance(declared_kind, dict):
                 features[kind] = {name: value for name, value in declared_kind.items() if name not in dropped}
     stripped.colors = [row for row in graph.colors or [] if int(row["color_id"]) not in gold_ids]
+    drop_relations_outside_palette(stripped)
     if drop_label:
         stripped.labels = None
     gold = {
