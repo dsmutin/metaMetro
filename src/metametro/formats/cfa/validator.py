@@ -189,6 +189,9 @@ def validate_cfa(graph: CfaGraph) -> None:
             elif int(row["label"]) not in label_ids:
                 errors.append(f"undefined label {row['label']} on node {node_id}")
 
+    from metametro.contracts.colouring_classes import colouring_class_errors
+
+    errors.extend(colouring_class_errors(graph, kind="cfa"))
     if errors:
         raise ContractError(errors)
 

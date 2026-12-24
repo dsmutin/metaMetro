@@ -107,7 +107,7 @@ def cdbg_to_cfa(cdbg: Cdbg) -> CfaGraph:
         edge_header.append("color_set")
     if has_overlap:
         edge_header.append("overlap")
-    return CfaGraph(
+    restored = CfaGraph(
         metadata=metadata,
         sequences=sequences,
         nodes=nodes,
@@ -117,6 +117,9 @@ def cdbg_to_cfa(cdbg: Cdbg) -> CfaGraph:
         node_header=node_header,
         edge_header=edge_header,
     )
+    restored.colouring_classes = None if cdbg.colouring_classes is None else [dict(row) for row in cdbg.colouring_classes]
+    restored.color_relations = None if cdbg.color_relations is None else [dict(row) for row in cdbg.color_relations]
+    return restored
 
 
 def _endpoint_node(rows: list, *, start: bool) -> str:

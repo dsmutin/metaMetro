@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from metametro.errors import ContractError
+from metametro.contracts.colouring_classes import dump_colouring_classes, load_colouring_classes
 from metametro.formats.cdbg.annotations import dump_annotations, load_annotations
 from metametro.formats.cdbg.model import SCHEMA_VERSION, Cdbg, Link, NodeMap, Unitig
 from metametro.formats.cdbg.validator import validate_cdbg
@@ -96,6 +97,7 @@ def dump_cdbg(graph: Cdbg, path: str | Path) -> None:
         header = list(graph.labels[0].keys()) if graph.labels else ["label_id", "namespace", "value"]
         write_tsv(root / "labels.tsv", header, graph.labels)
     dump_annotations(graph, root)
+    dump_colouring_classes(graph, root)
 
 
 def _read_fasta(path: Path) -> dict[str, str]:
@@ -214,6 +216,8 @@ def load_cdbg(path: str | Path, *, validate: bool = True) -> Cdbg:
         mapping=mapping,
         colors=colors,
         labels=labels,
+        colouring_classes=load_colouring_classes(root)[0],
+        color_relations=load_colouring_classes(root)[1],
         annotations=load_annotations(root),
     )
     if validate:

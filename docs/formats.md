@@ -29,7 +29,9 @@ cfa/
 ├── nodes.tsv        # required
 ├── edges.tsv        # required
 ├── colors.tsv       # optional
-└── labels.tsv       # optional
+├── labels.tsv       # optional
+├── colouring_classes.tsv  # optional
+└── color_relations.tsv    # optional
 ```
 
 `metadata.yaml` requires `schema_version`, `graph_id`, and `graph_type`. A `de_bruijn` graph also requires integer `k > 0`.
@@ -57,6 +59,23 @@ Declared feature types are `float`, `int`, `str`, `color_set`, and `orientation`
 
 `colors.tsv` uses integer `color_id` plus `namespace` and `value` (`name` is accepted as an alias of `value`). A `color_set` cell is a comma-separated list of those ids, for example `0,1`. `labels.tsv` is `label_id`, `namespace`, `value`. Taxonomy, functional annotation, and sample colour stay in different namespaces. Sample colour is not a taxonomic label. `filter_colours` keeps a namespace or an explicit list of colour ids on a CFA, a CDBG, or a CGT. It does not change topology or features.
 
+### Colouring classes
+
+A CFA or CDBG directory may declare the class of a colour namespace in the optional file `colouring_classes.tsv` (`namespace`, `colouring_class`). There are four classes:
+
+| Class | Rule checked by the validator |
+| --- | --- |
+| `single` | A node or edge carries at most one colour of the namespace. |
+| `unrelated_set` | Any number of colours; no relation between them. |
+| `graph_linked` | Any number of colours whose parent/child relations are listed in the optional file `color_relations.tsv` (`namespace`, `child_color_id`, `parent_color_id`). |
+| `dictionary` | Every colour value of the namespace is `key=value`, and a node or edge carries at most one value per key. |
+
+A namespace without a declaration has no class and is not checked, so existing graphs load unchanged. `color_relations.tsv` is allowed only for namespaces declared `graph_linked`. Each relation must name two colours of that namespace, a colour cannot be its own parent, a child has at most one parent, and the relations must not form a cycle. An unknown class or a namespace declared twice is an error.
+
+In a CDBG the node check uses the CFA node rows of `mapping.tsv`, because compaction joins the colour sets of the nodes in a unitig. Edges are checked on internal edges and links. `cfa_to_cdbg`, `cdbg_to_cfa`, and `colour_cfa` keep both files. `filter_colours` and gold stripping drop relations whose colours were removed. CGT has no place for these files, so `cdbg_to_cgt` does not carry them.
+
+`DEFAULT_NAMESPACE_CLASSES` in `src/metametro/contracts/colouring_classes.py` records the proposed mapping from the draft manifest (`docs/manifest.md`): `composition`, `coverage`, `entropy` → `single`; `sample`, `accession`, `decaying`, `edge_average`, `edge_decaying` → `unrelated_set`; `kraken2`, `kaiju`, `taxon` → `graph_linked`. Nothing writes these declarations automatically.
+
 Invariants checked by `validate_cfa`: unique node and edge ids, no dangling edges, every colour and label id defined, sequences in the alphabet, schema version `1.0`.
 
 ## CDBG
@@ -72,6 +91,8 @@ cdbg/
 ├── mapping.tsv
 ├── colors.tsv       # optional, copied from CFA
 ├── labels.tsv       # optional dictionary only
+├── colouring_classes.tsv  # optional, copied from CFA
+├── color_relations.tsv    # optional, copied from CFA
 └── annotations/     # optional; omitted when the graph has no layers
     ├── layers.yaml
     ├── <namespace>__<feature>__<target_type>.tsv       # categories

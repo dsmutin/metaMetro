@@ -134,6 +134,9 @@ def validate_cdbg(graph: Cdbg) -> None:
             errors.append(f"unitig {unitig.unitig_id} colour is not the union of its CFA members")
         _check_path(graph, unitig, by_node, errors)
     errors.extend(annotation_errors(graph))
+    from metametro.contracts.colouring_classes import colouring_class_errors
+
+    errors.extend(colouring_class_errors(graph, kind="cdbg"))
     if errors:
         raise ContractError(errors)
 
