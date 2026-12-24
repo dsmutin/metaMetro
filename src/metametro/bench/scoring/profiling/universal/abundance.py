@@ -1,11 +1,147 @@
-"""Canonical profiling scores (#1363, S5.5).
+"""Canonical profiling scores and truth-source helpers (#1363, #1364; S5.5, S5.6).
 
 Truth is passed in by the caller and is not read from the graph.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
+from pathlib import Path
+from typing import Any, Mapping
+
+from metametro.contracts.assembly import load_read_metadata
+from metametro.errors import ContractError
+
+TRUTH_SOURCES: tuple[str, ...] = ("requested", "realized")
+
+
+def _strip_mate_suffix(read_id: str) -> str:
+    if read_id.endswith("/1") or read_id.endswith("/2"):
+        return read_id[:-2]
+    return read_id
+
+
+def _roll_taxid_to_rank(
+    taxid: int,
+    parents: Mapping[int, int],
+    ranks: Mapping[int, str],
+    rank: str,
+) -> int:
+    current = taxid
+    seen: set[int] = set()
+    while current not in seen:
+        seen.add(current)
+        if ranks.get(current) == rank:
+            return current
+        parent = parents.get(current)
+        if parent is None or parent == current:
+            break
+        current = parent
+    raise ContractError([f"taxid {taxid} has no ancestor at rank {rank!r}"])
+
+
+@dataclass(frozen=True)
+class ProfilingTruth:
+    """Relative-abundance ground truth tagged with its source (``requested`` vs ``realized``)."""
+
+    abundances: dict[int, float]
+    source: str
+    rank: str = "species"
+    origin: str = ""
+    total_fragments: int = 0
+    ambiguous_skipped: int = 0
+
+    def __post_init__(self) -> None:
+        if self.source not in TRUTH_SOURCES:
+            raise ContractError(
+                [f"truth source must be one of {TRUTH_SOURCES}, got {self.source!r}"]
+            )
+
+
+def requested_truth_from_counts(
+    counts: Mapping[int, float],
+    *,
+    rank: str = "species",
+    origin: str = "abundance.csv",
+) -> ProfilingTruth:
+    """Build a ``requested`` ``ProfilingTruth`` from requested taxon counts or weights."""
+    cleaned: dict[int, float] = {}
+    for taxon_id, value in counts.items():
+        if value < 0:
+            raise ContractError([f"requested count for taxon {taxon_id} must be non-negative"])
+        if value > 0:
+            cleaned[int(taxon_id)] = cleaned.get(int(taxon_id), 0.0) + float(value)
+    total = sum(cleaned.values())
+    rel = {k: v / total for k, v in cleaned.items()} if total > 0 else {}
+    return ProfilingTruth(
+        abundances=rel,
+        source="requested",
+        rank=rank,
+        origin=origin,
+        total_fragments=int(round(total)) if total > 0 else 0,
+    )
+
+
+def realized_truth_from_read_metadata(
+    truth_tsv: Path | str,
+    genome_to_taxid: Mapping[str, int],
+    parents: Mapping[int, int] | None = None,
+    ranks: Mapping[int, str] | None = None,
+    *,
+    rank: str = "species",
+    origin: str = "",
+) -> ProfilingTruth:
+    """Compute ``realized`` relative abundance from simulated read metadata (S5.6).
+
+    Reads ``ground_truth/read_to_genome.tsv`` (4 columns) or ``reads/metadata.tsv``
+    (6 columns), collapses ``/1`` and ``/2`` mates to one fragment (raising
+    ``ContractError`` on conflicting mate genomes or mixed ambiguous flags), skips
+    ``ambiguous=yes`` rows, optionally rolls taxids to ``rank`` when ``parents``
+    and ``ranks`` are provided, and normalizes counts to sum to 1.
+    """
+    path = Path(truth_tsv)
+    if not path.is_file():
+        raise ContractError([f"read metadata file not found: {path}"])
+    if (parents is None) != (ranks is None):
+        raise ContractError(["parents and ranks must both be provided or both be None"])
+
+    rows = load_read_metadata(path)
+    fragments: dict[str, tuple[str, bool]] = {}
+    for row in rows:
+        frag_id = _strip_mate_suffix(row["read_id"])
+        genome_id = row["genome_id"]
+        is_ambig = row.get("ambiguous", "no").strip().lower() == "yes"
+        prev = fragments.get(frag_id)
+        if prev is not None and prev != (genome_id, is_ambig):
+            raise ContractError(
+                [f"conflicting mate metadata for fragment {frag_id!r}: {prev} vs {(genome_id, is_ambig)}"]
+            )
+        fragments[frag_id] = (genome_id, is_ambig)
+
+    counts: dict[int, int] = {}
+    ambiguous_skipped = 0
+    for frag_id, (genome_id, is_ambig) in fragments.items():
+        if is_ambig:
+            ambiguous_skipped += 1
+            continue
+        if genome_id not in genome_to_taxid:
+            raise ContractError([f"genome_id {genome_id!r} (fragment {frag_id!r}) missing from genome_to_taxid"])
+        taxid = int(genome_to_taxid[genome_id])
+        if parents is not None and ranks is not None:
+            taxid = _roll_taxid_to_rank(taxid, parents, ranks, rank)
+        counts[taxid] = counts.get(taxid, 0) + 1
+
+    total = sum(counts.values())
+    rel = {k: v / total for k, v in counts.items()} if total > 0 else {}
+    return ProfilingTruth(
+        abundances=rel,
+        source="realized",
+        rank=rank,
+        origin=origin or path.name,
+        total_fragments=total,
+        ambiguous_skipped=ambiguous_skipped,
+    )
 
 
 def _rescale_truth(truth: dict[int, float]) -> dict[int, float]:
@@ -149,14 +285,75 @@ def abundance_scores(
     }
 
 
+def score_profiling(
+    predicted: dict[int, float],
+    truth: ProfilingTruth | dict[int, float],
+    *,
+    minimum: float = 0.0,
+    truth_source: str | None = None,
+) -> dict[str, Any]:
+    """Score ``predicted`` against ``truth`` and attach explicit truth provenance (S5.6)."""
+    if isinstance(truth, ProfilingTruth):
+        if truth_source is not None and truth_source != truth.source:
+            raise ContractError(
+                [f"truth_source {truth_source!r} conflicts with ProfilingTruth.source {truth.source!r}"]
+            )
+        truth_abund = truth.abundances
+        src = truth.source
+        rank = truth.rank
+        origin = truth.origin
+    else:
+        if truth_source is None or truth_source not in TRUTH_SOURCES:
+            raise ContractError(
+                [f"truth_source must be one of {TRUTH_SOURCES} when passing a raw truth dict, got {truth_source!r}"]
+            )
+        truth_abund = truth
+        src = truth_source
+        rank = ""
+        origin = ""
+    scores: dict[str, Any] = dict(abundance_scores(predicted, truth_abund, minimum=minimum))
+    scores["truth_source"] = src
+    scores["truth_rank"] = rank
+    scores["truth_origin"] = origin
+    return scores
+
+
+def compare_requested_vs_realized(
+    requested: ProfilingTruth | dict[int, float],
+    realized: ProfilingTruth | dict[int, float],
+    *,
+    minimum: float = 0.0,
+) -> dict[str, float | None]:
+    """Quantify drift between requested community abundance and realized read composition."""
+    if isinstance(requested, ProfilingTruth):
+        if requested.source != "requested":
+            raise ContractError([f"expected source='requested', got {requested.source!r}"])
+        req_abund = requested.abundances
+    else:
+        req_abund = requested
+    if isinstance(realized, ProfilingTruth):
+        if realized.source != "realized":
+            raise ContractError([f"expected source='realized', got {realized.source!r}"])
+        real_abund = realized.abundances
+    else:
+        real_abund = realized
+    return abundance_scores(real_abund, req_abund, minimum=minimum)
+
+
 __all__ = [
+    "ProfilingTruth",
+    "TRUTH_SOURCES",
     "abundance_scores",
     "bray_curtis",
+    "compare_requested_vs_realized",
     "jaccard",
     "l1",
     "pearson",
     "presence_f1",
     "presence_scores",
     "r_squared",
+    "realized_truth_from_read_metadata",
+    "requested_truth_from_counts",
+    "score_profiling",
     "spearman",
 ]

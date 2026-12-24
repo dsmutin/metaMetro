@@ -806,55 +806,119 @@ def _kaiju_counts(path: Path) -> dict[int, int]:
     return counts
 
 
-def _truth(parents: dict[int, int], ranks: dict[int, str]) -> dict[int, float]:
-    """Species read fractions from the abundance table and the assembly-report taxids."""
-    reports = {}
+def _report_genome_taxids() -> dict[str, int]:
+    taxids: dict[str, int] = {}
     for line in REPORT_PATH.read_text(encoding="utf-8").splitlines():
         if line.strip():
             record = json.loads(line)
-            accession, _name, _tax = _report_identity(record)
-            reports[accession] = record
+            accession, _name, taxon_id = _report_identity(record)
+            taxids[accession] = taxon_id
+    return taxids
+
+
+def _requested_truth(parents: dict[int, int], ranks: dict[int, str]):
+    """Requested species fractions from ``abundance.csv`` (S5.6 ``source="requested"``)."""
+    from metametro.bench.scoring.profiling.universal.abundance import requested_truth_from_counts
+
+    genome_taxids = _report_genome_taxids()
     counts: dict[int, int] = {}
     for line in (WORK / "abundance.csv").read_text(encoding="utf-8").splitlines()[1:]:
         accession, raw_count = line.split(",")
-        record = reports.get(accession)
-        if record is None:
+        taxon_id = genome_taxids.get(accession)
+        if taxon_id is None:
             raise SystemExit(f"no assembly report for simulated genome {accession}")
-        _accession, _name, taxon_id = _report_identity(record)
         species = rank_taxon(taxon_id, parents, ranks, SCORE_RANK)
         if species is None:
             raise SystemExit(f"{accession} taxid {taxon_id} does not roll to {SCORE_RANK}")
         counts[species] = counts.get(species, 0) + int(raw_count)
-    total = sum(counts.values())
-    return {taxon_id: count / total for taxon_id, count in counts.items()}
+    return requested_truth_from_counts(counts, rank=SCORE_RANK, origin="abundance.csv")
+
+
+def _realized_truth(parents: dict[int, int], ranks: dict[int, str]):
+    """Realized species fractions from simulated read metadata when present (S5.6 ``source="realized"``)."""
+    from metametro.bench.scoring.profiling.universal.abundance import realized_truth_from_read_metadata
+
+    candidates = [
+        WORK / "ground_truth" / "read_to_genome.tsv",
+        WORK / "reads" / "metadata.tsv",
+        WORK.parent / "ground_truth" / "read_to_genome.tsv",
+        WORK.parent / "reads" / "metadata.tsv",
+    ]
+    truth_file = next((p for p in candidates if p.is_file() and p.stat().st_size > 0), None)
+    if truth_file is None:
+        return None
+    genome_taxids = _report_genome_taxids()
+    return realized_truth_from_read_metadata(
+        truth_file,
+        genome_taxids,
+        parents,
+        ranks,
+        rank=SCORE_RANK,
+        origin=truth_file.name,
+    )
+
+
+def _truth(parents: dict[int, int], ranks: dict[int, str]) -> dict[int, float]:
+    """Requested species read fractions from ``abundance.csv`` (backwards-compatible wrapper)."""
+    return _requested_truth(parents, ranks).abundances
 
 
 def stage_compare() -> None:
     """Score Kraken2, Kaiju, and the current reprofiling hypotheses against the simulation."""
     parents, ranks, scientific = _taxdump()
-    truth = _truth(parents, ranks)
+    requested = _requested_truth(parents, ranks)
+    realized = _realized_truth(parents, ranks)
+    truth_sets = [requested] + ([realized] if realized is not None else [])
     metrics = [
-        "method\tgraph\tweight\tl1\tbray_curtis\tpearson\tspearman\tr2\tpresence_f1\tpresence_precision\tpresence_recall\tjaccard\tnode_f1\tnode_accuracy"
+        "method\tgraph\tweight\ttruth_source\tl1\tbray_curtis\tpearson\tspearman\tr2\tpresence_f1\tpresence_precision\tpresence_recall\tjaccard\tnode_f1\tnode_accuracy"
     ]
-    comparison = ["method\ttaxon_id\tname\ttruth\testimated"]
+    comparison = ["method\ttruth_source\ttaxon_id\tname\ttruth\testimated"]
+    if realized is not None:
+        metrics.append(
+            _metric_row(
+                "realized_reads",
+                "reads",
+                "read_count",
+                realized.abundances,
+                requested.abundances,
+                None,
+                truth_source="requested",
+            )
+        )
+        _append_comparison(
+            comparison, "realized_reads", realized.abundances, requested.abundances, scientific, truth_source="requested"
+        )
     read_methods = {
         "kraken2": _roll(_kraken_counts(WORK / "classify" / "kraken2.output"), parents, ranks),
         "kaiju": _roll(_kaiju_counts(WORK / "classify" / "kaiju.output"), parents, ranks),
     }
-    for method, predicted in read_methods.items():
-        metrics.append(_metric_row(method, "reads", "read_count", predicted, truth, None))
-        _append_comparison(comparison, method, predicted, truth, scientific)
-    for row in _assembly_profiles(parents, ranks, scientific, truth):
-        metrics.append(row[0])
-        comparison.extend(row[1])
+    for truth_obj in truth_sets:
+        for method, predicted in read_methods.items():
+            metrics.append(
+                _metric_row(
+                    method,
+                    "reads",
+                    "read_count",
+                    predicted,
+                    truth_obj.abundances,
+                    None,
+                    truth_source=truth_obj.source,
+                )
+            )
+            _append_comparison(
+                comparison, method, predicted, truth_obj.abundances, scientific, truth_source=truth_obj.source
+            )
+        for row in _assembly_profiles(parents, ranks, scientific, truth_obj.abundances, truth_source=truth_obj.source):
+            metrics.append(row[0])
+            comparison.extend(row[1])
     (WORK / "metrics.tsv").write_text("\n".join(metrics) + "\n", encoding="utf-8")
     (WORK / "comparison.tsv").write_text("\n".join(comparison) + "\n", encoding="utf-8")
 
 
-def _metric_row(method, graph, weight, predicted, truth, node_scores) -> str:
-    from metametro.bench.scoring.profiling.universal.abundance import abundance_scores
+def _metric_row(method, graph, weight, predicted, truth, node_scores, *, truth_source: str = "requested") -> str:
+    from metametro.bench.scoring.profiling.universal.abundance import score_profiling
 
-    scores = abundance_scores(predicted, truth)
+    scores = score_profiling(predicted, truth, truth_source=truth_source)
     node_f1 = "" if node_scores is None else f"{node_scores['f1']:.6g}"
     node_acc = "" if node_scores is None else f"{node_scores['accuracy']:.6g}"
     pearson = scores["pearson"]
@@ -864,6 +928,7 @@ def _metric_row(method, graph, weight, predicted, truth, node_scores) -> str:
             method,
             graph,
             weight,
+            scores["truth_source"],
             f"{scores['l1']:.6g}",
             f"{scores['bray_curtis']:.6g}",
             "" if pearson is None else f"{pearson:.6g}",
@@ -879,7 +944,7 @@ def _metric_row(method, graph, weight, predicted, truth, node_scores) -> str:
     )
 
 
-def _append_comparison(lines, method, predicted, truth, names) -> None:
+def _append_comparison(lines, method, predicted, truth, names, *, truth_source: str = "requested") -> None:
     for taxon_id in sorted(set(predicted) | set(truth)):
         if taxon_id == 0 and predicted.get(0, 0) == 0 and truth.get(0, 0) == 0:
             continue
@@ -887,6 +952,7 @@ def _append_comparison(lines, method, predicted, truth, names) -> None:
             "\t".join(
                 [
                     method,
+                    truth_source,
                     str(taxon_id),
                     names.get(taxon_id, "unclassified" if taxon_id == 0 else str(taxon_id)),
                     f"{truth.get(taxon_id, 0.0):.8g}",
@@ -945,7 +1011,7 @@ def _export_assembly_tocumg(sequences, edges, evidence, edge_dist, scientific) -
     _log(WORK / "commands.log", f"ToCUMG export {record}")
 
 
-def _assembly_profiles(parents, ranks, scientific, truth) -> list[tuple[str, list[str]]]:
+def _assembly_profiles(parents, ranks, scientific, truth, *, truth_source: str = "requested") -> list[tuple[str, list[str]]]:
     """Colour the assembly graph and profile it with the current resolvers."""
     from metamalevich.bench import (
         _evidence_distributions,
@@ -1034,6 +1100,7 @@ def _assembly_profiles(parents, ranks, scientific, truth) -> list[tuple[str, lis
                 classification_scores,
                 parents,
                 ranks,
+                truth_source=truth_source,
             )
         )
         if coverages and set(coverages) == set(lengths):
@@ -1053,6 +1120,7 @@ def _assembly_profiles(parents, ranks, scientific, truth) -> list[tuple[str, lis
                     classification_scores,
                     parents,
                     ranks,
+                    truth_source=truth_source,
                 )
             )
     return rows
@@ -1100,6 +1168,8 @@ def _profile_row(
     classification_scores,
     parents,
     ranks,
+    *,
+    truth_source: str = "requested",
 ) -> tuple[str, list[str]]:
     profile, summary = profile_nodes(distributions, lengths, taxonomy)
     predicted = {}
@@ -1117,8 +1187,8 @@ def _profile_row(
             rolled[node_id] = {species or 0: 1.0}
         node_scores = classification_scores(rolled, node_truth)
     lines = []
-    _append_comparison(lines, hypothesis, predicted, truth, scientific)
-    return _metric_row(hypothesis, graph_name, weight, predicted, truth, node_scores), lines
+    _append_comparison(lines, hypothesis, predicted, truth, scientific, truth_source=truth_source)
+    return _metric_row(hypothesis, graph_name, weight, predicted, truth, node_scores, truth_source=truth_source), lines
 
 
 def _contig_species(fasta: Path, parents: dict[int, int], ranks: dict[int, str]) -> dict[str, int] | None:
