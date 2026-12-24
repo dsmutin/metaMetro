@@ -63,7 +63,25 @@ Where weights live in CFA and CDBG so they reach CGT and downstream tools is #13
 
 ## 6. Output format for downstream tools
 
-CFA, CDBG, and CGT are all documented, and downstream tools load a bench through `load_bench_cdbg(bench_dir, namespaces=...)` or the CFA/CGT loaders and select namespaces. No document states which format, and which colour layers, is the output downstream tools must rely on. Fixing that is #1360, and the check that downstream tools follow it (#1279) comes after the manifest is approved.
+The exchange unit produced by MetaMetro is a **bench directory** (`manifest.yaml`, `cfa/`, `cdbg/`, `cgt/`, `ground_truth/`). Within it, each format has a fixed downstream role (#1360):
+
+- **CDBG (ToCUMG)** is the primary graph output for downstream tools that inspect or edit topology, unitig sequences, and colour layers.
+- **CGT** is the primary numeric output for ML and GNN models (Contracts 6–7).
+- **CFA** stays alongside them in the bench directory as the semantic source of truth (for example when an adapter needs original CFA columns or ids).
+
+**Colour layers and leakage boundary:**
+
+- Downstream solvers read only **non-gold** colour namespaces (`sample`, `composition`, `kraken2`, `kaiju`, `coverage`, `entropy`, `decaying`, `edge_average`, `edge_decaying`, and any other non-gold layer present in `colors.tsv`), together with optional colour weights (`color_weights.tsv` → `node_color_weights.npy` / `edge_color_weights.npy`), colouring classes (`colouring_classes.tsv`), and colour relations (`color_relations.tsv`).
+- Select layers through `load_bench_cdbg(bench_dir, namespaces=...)` or `load_bench_cgt(bench_dir, ...)`, or filter `load_cdbg` / `load_cgt` against `manifest.yaml` → `gold_namespaces` (`bench_gold_namespaces`).
+- **Gold namespaces** listed in `manifest.yaml` (`gold_namespaces`, such as `taxon`, `genome`, `accession`) are stripped from the graph into `ground_truth/` and are reserved for scoring (`benchscore` / evaluation), never solver input.
+
+| Downstream tool | Formats read | Colour layers | Notes |
+| --- | --- | --- | --- |
+| BubbleBlower | CDBG (ToCUMG) + CFA; CGT via `cdbg_to_cgt` for ML criteria | Non-gold namespaces on CDBG; no gold or target columns in CGT (`assert_cgt_no_target_leak`) | Topological edits operate on CDBG/CFA; ML launch criteria run on CGT. |
+| metaMalevich | CDBG (ToCUMG) via `load_bench_cdbg(bench_dir, namespaces=...)` | Selected non-gold namespaces (with weights when present) | `solve` and `--metametro-bench` follow this contract; `bench`/`pipeline` on `samovar10` still uses its own Kraken palette until metaMalevich #325 is resolved. |
+| ParaGVAE | CDBG and CGT (`load_cdbg`, `load_cgt`, `cdbg_to_cgt`) | Non-gold namespaces and their weights (`color_weights.tsv` / `node_color_weights.npy`) | Must not read `ground_truth/`. |
+
+Verification that every downstream tool conforms to this contract runs after the manifest is approved (#1279).
 
 ## 7. Decisions of the 14 December 2026 call
 
@@ -87,7 +105,7 @@ Current behaviour: CFA `edges.tsv` and CDBG links store `orientation` (`++`, `+-
 
 The call asked to bring transformation discrepancies to one consistent form.
 
-Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge ids, and colours, but does not copy numeric CFA columns such as `coverage`, `gc`, and `entropy`. Since #1359 this is fixed: `cfa_to_cdbg` carries declared numeric CFA columns into the sidecar under the namespace `cfa`, and `cdbg_to_cfa` writes them back (see [formats.md](formats.md)). The full list of discrepancies found by Artem is unknown until his #1278 document is available.
+Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge ids, colours, and — since #1359 — declared numeric CFA columns (`coverage`, `gc`, `entropy`, etc.), which `cfa_to_cdbg` carries in the `cfa` sidecar namespace and `cdbg_to_cfa` writes back (see [formats.md](formats.md)). The full list of discrepancies found by Artem is unknown until his #1278 document is available.
 
 ## 8. Open decisions
 
@@ -96,6 +114,6 @@ Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge id
 | Empty Kraken hitlist: colour 0 or no colour | #1356, then #1357 | dsmutin |
 | Edge orientation: remove or keep as metadata | #1358 | dsmutin |
 | Numeric CFA columns across compaction | #1359 | done in 0.35.0 |
-| Output format for downstream tools | #1360 | — |
+| Output format for downstream tools | #1360 | documented in 0.35.1; downstream check in #1279 |
 | Adapter and colouring classes, including any further class | #1354 | — |
 | Approval of this manifest | #1279 | dsmutin |

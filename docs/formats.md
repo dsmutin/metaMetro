@@ -14,6 +14,8 @@ Initial data → CFA → CDBG → Coloured Graph Tensor → analysis
 | CDBG | ToCUMG: totally coloured universal metagenomic graph | Partially | Indirectly | Limited |
 | CGT | Computation / ML representation | No | Yes | Yes |
 
+**Downstream output format (#1360):** MetaMetro hands downstream tools a bench directory (`manifest.yaml`, `cfa/`, `cdbg/`, `cgt/`, `ground_truth/`). **CDBG (ToCUMG)** is the primary graph output for topology, sequences, and edits (BubbleBlower, metaMalevich, ParaGVAE); **CGT** is the primary numeric output for ML/GNN models (ParaGVAE, BubbleBlower ML criteria); **CFA** stays alongside them as the semantic source of truth. Solvers read only non-gold colour namespaces (via `load_bench_cdbg(..., namespaces=...)` or `load_bench_cgt(...)`, including optional `color_weights.tsv` / `colouring_classes.tsv` / `color_relations.tsv`); namespaces listed in `manifest.yaml` → `gold_namespaces` live in `ground_truth/` and are for scoring only. See [manifest.md](manifest.md) §6 for the per-tool table.
+
 Physical files may gain optional columns and optional metadata. The changes in [contracts.md](contracts.md) that alter identifier, sequence, edge, colour, feature-order, dtype, topology, or mandatory-field semantics are breaking and require `schema_version: "2.0"` plus a migration.
 
 ## CFA
