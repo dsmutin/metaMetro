@@ -641,11 +641,16 @@ def _layer_errors(graph: Cdbg, layer: AnnotationLayer) -> list[str]:
         )
     if layer.target_type in TARGET_TYPES:
         known = _known_targets(graph, layer.target_type)
-        errors.extend(
-            f"missing annotation target: {target_id}"
-            for target_id in map(str, ids.tolist())
-            if target_id not in known
-        )
+        # Columns carried by cfa_to_cdbg describe CFA elements. A consumer that
+        # changes topology without apply_edit_proposal may leave rows of removed
+        # elements behind; those rows are ignored instead of failing (#1359).
+        carried = layer.namespace == "cfa" and layer.provenance.method == "cfa_to_cdbg"
+        if not carried:
+            errors.extend(
+                f"missing annotation target: {target_id}"
+                for target_id in map(str, ids.tolist())
+                if target_id not in known
+            )
     if layer.dtype == "category":
         if values.ndim != 1 or values.shape[0] != ids.shape[0]:
             errors.append("incompatible annotation dtype: category values must align with target ids")

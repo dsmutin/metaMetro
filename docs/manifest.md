@@ -95,7 +95,7 @@ Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge id
 | --- | --- | --- |
 | Empty Kraken hitlist: colour 0 or no colour | #1356, then #1357 | dsmutin |
 | Edge orientation: remove or keep as metadata | #1358 | dsmutin |
-| Numeric CFA columns across compaction | #1359 | — |
+| Numeric CFA columns across compaction | #1359 | done in 0.35.0 |
 | Output format for downstream tools | #1360 | — |
 | Adapter and colouring classes, including any further class | #1354 | — |
 | Approval of this manifest | #1279 | dsmutin |

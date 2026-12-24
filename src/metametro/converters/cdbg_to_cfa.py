@@ -125,33 +125,52 @@ def cdbg_to_cfa(cdbg: Cdbg) -> CfaGraph:
 
 
 def _restore_numeric_columns(restored: CfaGraph, cdbg: Cdbg) -> None:
-    """Write CFA columns carried in the ``cfa`` sidecar namespace back (#1359)."""
+    """Write CFA columns carried in the ``cfa`` sidecar namespace back (#1359).
+
+    An edge column may be split into an ``internal_edge`` layer and an ``edge``
+    layer, so completeness is checked once per column, after both are written.
+    Only layers written by ``cfa_to_cdbg`` are restored.
+    """
     layers = [
         layer
         for layer in cdbg.annotations
-        if layer.namespace == "cfa" and layer.kind == "scalar" and layer.dtype in {"float64", "int64"}
+        if layer.namespace == "cfa"
+        and layer.provenance.method == "cfa_to_cdbg"
+        and layer.kind == "scalar"
+        and layer.dtype in {"float64", "int64"}
     ]
     if not layers:
         return
     node_rows = {row["node_id"]: row for row in restored.nodes}
     edge_rows = {row["edge_id"]: row for row in restored.edges}
     features = restored.metadata["features"]
+    columns: dict[tuple[str, str], tuple[str, list[str]]] = {}
     for layer in layers:
         if layer.target_type == "internal_node":
-            rows, header, declared, kind = node_rows, restored.node_header, features["node"], "int" if layer.dtype == "int64" else "float"
+            table, rows, header, declared = "node", node_rows, restored.node_header, features["node"]
         elif layer.target_type in {"internal_edge", "edge"}:
-            rows, header, declared, kind = edge_rows, restored.edge_header, features["edge"], "int" if layer.dtype == "int64" else "float"
+            table, rows, header, declared = "edge", edge_rows, restored.edge_header, features["edge"]
         else:
             continue
         column = layer.feature
         if column in {"node_id", "edge_id", "source", "target", "orientation", "color_set", "overlap"}:
             continue
+        kind = "int" if layer.dtype == "int64" else "float"
+        texts = columns.setdefault((table, column), (kind, []))[1]
         for target_id, value in zip(layer.target_ids.tolist(), layer.values.tolist()):
             row = rows.get(str(target_id))
             if row is None:
                 continue
-            row[column] = str(int(value)) if layer.dtype == "int64" else repr(float(value))
-        if all(column in row for row in rows.values()):
+            text = str(int(value)) if layer.dtype == "int64" else repr(float(value))
+            row[column] = text
+            texts.append(text)
+    for (table, column), (kind, _) in columns.items():
+        rows, header, declared = (
+            (node_rows, restored.node_header, features["node"])
+            if table == "node"
+            else (edge_rows, restored.edge_header, features["edge"])
+        )
+        if rows and all(column in row for row in rows.values()):
             declared[column] = kind
             if column not in header:
                 header.append(column)

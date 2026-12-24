@@ -267,6 +267,19 @@ def _merge(supers: dict[str, _Super], representative: str, target: str, edge_id:
 
 
 CFA_COLUMN_NAMESPACE = "cfa"
+_SAFE_COLUMN = __import__("re").compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _finite(value: object) -> bool:
+    import math
+
+    text = str(value).strip()
+    if text == "":
+        return False
+    try:
+        return math.isfinite(float(text))
+    except ValueError:
+        return False
 
 
 def _carry_numeric_columns(cdbg: Cdbg, cfa: CfaGraph) -> None:
@@ -287,7 +300,11 @@ def _carry_numeric_columns(cdbg: Cdbg, cfa: CfaGraph) -> None:
         return [
             name
             for name, kind in declared.items()
-            if kind in {"float", "int"} and rows and all(str(row.get(name, "")).strip() != "" for row in rows)
+            if kind in {"float", "int"}
+            and name != "overlap"
+            and _SAFE_COLUMN.fullmatch(name)
+            and rows
+            and all(_finite(row.get(name, "")) for row in rows)
         ]
 
     node_columns = complete("node", cfa.nodes)
