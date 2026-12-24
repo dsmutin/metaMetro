@@ -115,5 +115,6 @@ Current behaviour: `CFA → CDBG → CFA` restores sequences, endpoints, edge id
 | Edge orientation: remove or keep as metadata | #1358 | dsmutin |
 | Numeric CFA columns across compaction | #1359 | done in 0.35.0 |
 | Output format for downstream tools | #1360 | documented in 0.35.1; downstream check in #1279 |
+| `library_id` and library technology metadata | #1361 | done in 0.36.0 |
 | Adapter and colouring classes, including any further class | #1354 | — |
 | Approval of this manifest | #1279 | dsmutin |

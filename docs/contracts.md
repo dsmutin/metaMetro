@@ -32,11 +32,11 @@ Output:
 
 ```text
 reads.fastq
-metadata.tsv          # read_id, sample_id, genome_id, ambiguous
+metadata.tsv          # read_id, sample_id, library_id, technology, genome_id, ambiguous
 ground_truth/read_to_genome.tsv
 ```
 
-`ambiguous=yes` is required when a read cannot be tied to one genome. The in-process mock never emits ambiguous reads: each read is sliced from one genome. The external baseline is `samovar generate` (InSilicoSeq). See `samovar_generate_command`.
+`sample_id` identifies the biological sample; `library_id` and `technology` (e.g. `illumina`, `ont`, `synthetic`) distinguish libraries from the same sample such as hybrid ONT + Illumina benches (#1361). `load_read_metadata` reads both the 6-column table and legacy 4-column `metadata.tsv` files (defaulting missing `library_id`/`technology` to empty strings). `ground_truth/read_to_genome.tsv` keeps the 4-column scoring schema (`read_id`, `sample_id`, `genome_id`, `ambiguous`). `ambiguous=yes` is required when a read cannot be tied to one genome. The in-process mock never emits ambiguous reads: each read is sliced from one genome. The external baseline is `samovar generate` (InSilicoSeq). See `samovar_generate_command`.
 
 The mock uses two genomes that share `ACGTACGTACGTACGT` and differ in both flanks, with more than one read count per sample.
 

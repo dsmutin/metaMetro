@@ -12,7 +12,7 @@ from pathlib import Path
 
 from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
-from metametro.tables import write_tsv
+from metametro.tables import read_tsv, write_tsv
 
 _COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
 _FASTG_ID = re.compile(r"ID_(\d+)$")
@@ -64,19 +64,29 @@ def simulate_metagenome(
     *,
     read_length: int = 16,
     seed: int = 1,
+    library_id: str = "lib_1",
+    technology: str = "synthetic",
 ) -> dict[str, Path]:
     """Write FASTQ, metadata, and ground truth for a tiny metagenome.
 
     ``abundances`` is a list of ``(sample_id, genome_id, n_reads)``. Start
     positions are a deterministic function of ``seed`` and the read index.
     A read that cannot be tied to one genome is not emitted by this builder.
+    ``library_id`` and ``technology`` are written as explicit columns in
+    ``metadata.tsv`` (#1361); ``ground_truth/read_to_genome.tsv`` keeps its
+    4-column scoring schema so existing ``gold_sha256`` digests do not shift.
     """
     if read_length <= 0:
         raise ContractError(["read_length must be positive"])
+    if not library_id or not library_id.strip():
+        raise ContractError(["library_id must be non-empty"])
+    if not technology or not technology.strip():
+        raise ContractError(["technology must be non-empty"])
     root = Path(out_dir)
     (root / "ground_truth").mkdir(parents=True, exist_ok=True)
     fastq_lines: list[str] = []
-    rows: list[dict[str, str]] = []
+    meta_rows: list[dict[str, str]] = []
+    truth_rows: list[dict[str, str]] = []
     for sample_id, genome_id, n_reads in abundances:
         if genome_id not in genomes:
             raise ContractError([f"unknown genome_id: {genome_id}"])
@@ -89,7 +99,17 @@ def simulate_metagenome(
             read = sequence[start : start + read_length]
             read_id = f"{sample_id}_{genome_id}_{index:04d}"
             fastq_lines.extend([f"@{read_id}", read, "+", "I" * read_length])
-            rows.append(
+            meta_rows.append(
+                {
+                    "read_id": read_id,
+                    "sample_id": sample_id,
+                    "library_id": library_id,
+                    "technology": technology,
+                    "genome_id": genome_id,
+                    "ambiguous": "no",
+                }
+            )
+            truth_rows.append(
                 {
                     "read_id": read_id,
                     "sample_id": sample_id,
@@ -100,10 +120,34 @@ def simulate_metagenome(
     fastq_path = root / "reads.fastq"
     fastq_path.write_text("\n".join(fastq_lines) + "\n", encoding="utf-8")
     meta_path = root / "metadata.tsv"
-    write_tsv(meta_path, ["read_id", "sample_id", "genome_id", "ambiguous"], rows)
+    write_tsv(
+        meta_path,
+        ["read_id", "sample_id", "library_id", "technology", "genome_id", "ambiguous"],
+        meta_rows,
+    )
     truth_path = root / "ground_truth" / "read_to_genome.tsv"
-    write_tsv(truth_path, ["read_id", "sample_id", "genome_id", "ambiguous"], rows)
+    write_tsv(truth_path, ["read_id", "sample_id", "genome_id", "ambiguous"], truth_rows)
     return {"reads": fastq_path, "metadata": meta_path, "ground_truth": truth_path}
+
+
+def load_read_metadata(path: str | Path) -> list[dict[str, str]]:
+    """Read ``reads/metadata.tsv`` with backwards compatibility for legacy 4-column tables (#1361).
+
+    Legacy tables without ``library_id`` or ``technology`` columns load cleanly
+    with empty strings for those fields.
+    """
+    headers, rows = read_tsv(Path(path))
+    required = ("read_id", "sample_id", "genome_id", "ambiguous")
+    missing = [col for col in required if col not in headers]
+    if missing:
+        raise ContractError([f"{path} is missing required metadata columns: {', '.join(missing)}"])
+    result: list[dict[str, str]] = []
+    for row in rows:
+        entry = dict(row)
+        entry["library_id"] = row.get("library_id", "").strip()
+        entry["technology"] = row.get("technology", "").strip()
+        result.append(entry)
+    return result
 
 
 def read_fastq(path: str | Path) -> list[tuple[str, str]]:
