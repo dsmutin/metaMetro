@@ -675,14 +675,20 @@ def _remove_edge(cdbg: Cdbg, edit: GraphEdit) -> None:
     if _edge_annotation_targets(cdbg, edit.target):
         raise ContractError([f"edit {edit.edit_id} cannot remove a link that has an edge annotation"])
     cdbg.links = [link for link in cdbg.links if link.link_id != edit.target]
+    _drop_carried_rows(cdbg, "edge", {edit.target})
 
 
 def _remove_node(cdbg: Cdbg, edit: GraphEdit) -> None:
     if _node_annotation_targets(cdbg, edit.target):
         raise ContractError([f"edit {edit.edit_id} cannot remove a unitig that has a node annotation"])
-    members = set(_unitig(cdbg, edit.target).members)
-    cdbg.unitigs = [unitig for unitig in cdbg.unitigs if unitig.unitig_id != edit.target]
+    unitig = _unitig(cdbg, edit.target)
+    members = set(unitig.members)
+    gone_links = {link.link_id for link in cdbg.links if edit.target in (link.source, link.target)}
+    cdbg.unitigs = [item for item in cdbg.unitigs if item.unitig_id != edit.target]
     cdbg.mapping = [row for row in cdbg.mapping if row.cfa_node_id not in members]
+    _drop_carried_rows(cdbg, "internal_node", members)
+    _drop_carried_rows(cdbg, "internal_edge", set(unitig.internal_edge_ids))
+    _drop_carried_rows(cdbg, "edge", gone_links)
 
 
 def _add_edge(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None:
@@ -812,11 +818,28 @@ def _retarget_annotation_graph_id(cdbg: Cdbg, graph_id: str) -> None:
 
 
 def _move_annotation(cdbg: Cdbg, source_type: str, dest_type: str, target_id: str) -> None:
-    kept = []
-    for layer in cdbg.annotations:
-        if layer.target_type != source_type or target_id not in set(map(str, layer.target_ids.tolist())):
-            kept.append(layer)
-            continue
+    # Since #1359 a converted graph can hold both an internal_edge and an edge
+    # layer for one feature. Process the source layers first and keep the
+    # matching destination layers aside, so the moved row is merged into the
+    # existing destination instead of creating a duplicate layer.
+    sources = [
+        layer
+        for layer in cdbg.annotations
+        if layer.target_type == source_type and target_id in set(map(str, layer.target_ids.tolist()))
+    ]
+    destinations = [
+        layer
+        for layer in cdbg.annotations
+        if layer.target_type == dest_type
+        and any(layer.namespace == src.namespace and layer.feature == src.feature for src in sources)
+    ]
+    kept = [
+        layer
+        for layer in cdbg.annotations
+        if not any(layer is item for item in sources) and not any(layer is item for item in destinations)
+    ]
+    kept.extend(destinations)
+    for layer in sources:
         index = [str(item) for item in layer.target_ids.tolist()].index(target_id)
         value = layer.values[index]
         mask = [position for position in range(layer.target_ids.shape[0]) if position != index]
@@ -944,6 +967,31 @@ def _shorter_than_k(cdbg: Cdbg, sequence: str) -> bool:
     )
 
 
+def _is_carried_cfa_column(layer) -> bool:
+    return layer.namespace == "cfa" and layer.provenance.method == "cfa_to_cdbg"
+
+
+def _drop_carried_rows(cdbg: Cdbg, target_type: str, ids: set[str]) -> None:
+    """Remove sidecar rows of CFA columns carried by cfa_to_cdbg for removed targets (#1359).
+
+    Layers added by callers keep the existing rule: a removal that would orphan
+    one of their rows is refused.
+    """
+    if not ids:
+        return
+    kept = []
+    for layer in cdbg.annotations:
+        if layer.target_type != target_type or not _is_carried_cfa_column(layer):
+            kept.append(layer)
+            continue
+        mask = [i for i, item in enumerate(layer.target_ids.tolist()) if str(item) not in ids]
+        if len(mask) == len(layer.target_ids):
+            kept.append(layer)
+        elif mask:
+            kept.append(replace(layer, target_ids=layer.target_ids[mask], values=layer.values[mask]))
+    cdbg.annotations = kept
+
+
 def _node_annotation_targets(cdbg: Cdbg, unitig_id: str) -> bool:
     return any(
         layer.target_type == "node" and unitig_id in set(map(str, layer.target_ids.tolist()))
@@ -953,7 +1001,9 @@ def _node_annotation_targets(cdbg: Cdbg, unitig_id: str) -> bool:
 
 def _edge_annotation_targets(cdbg: Cdbg, link_id: str) -> bool:
     return any(
-        layer.target_type == "edge" and link_id in set(map(str, layer.target_ids.tolist()))
+        layer.target_type == "edge"
+        and not _is_carried_cfa_column(layer)
+        and link_id in set(map(str, layer.target_ids.tolist()))
         for layer in cdbg.annotations
     )
 

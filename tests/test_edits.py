@@ -232,7 +232,9 @@ def test_annotation_label_and_suspicious_do_not_change_topology() -> None:
         if layer.namespace == "sample" and layer.feature == "coverage"
     )
     assert dict(zip(coverage.target_ids.tolist(), coverage.values.tolist()))[unitig.unitig_id] == 12.0
-    label = next(layer for layer in updated.annotations if layer.feature == "label")
+    label = next(
+        layer for layer in updated.annotations if layer.feature == "label" and layer.namespace == "genome"
+    )
     assert dict(zip(label.target_ids.tolist(), label.values.tolist()))[unitig.unitig_id] == "b"
     flag = next(layer for layer in updated.annotations if layer.feature == "suspicious")
     assert int(dict(zip(flag.target_ids.tolist(), flag.values.tolist()))[unitig.unitig_id]) == 1
