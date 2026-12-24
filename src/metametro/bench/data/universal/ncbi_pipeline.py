@@ -806,14 +806,100 @@ def _kaiju_counts(path: Path) -> dict[int, int]:
     return counts
 
 
+class _GenomeTaxidLookup:
+    """Resolve genome identifiers (full accession, ``iss_key``, ``iss_key|contig``, phage name) to taxids."""
+
+    def __init__(self, mapping: dict[str, int]) -> None:
+        self._mapping = mapping
+
+    def _resolve(self, key: str) -> int | None:
+        if key in self._mapping:
+            return self._mapping[key]
+        base = key.split("|", 1)[0]
+        if base in self._mapping:
+            return self._mapping[base]
+        short = iss_key(base)
+        return self._mapping.get(short)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self._resolve(key) is not None
+
+    def __getitem__(self, key: str) -> int:
+        val = self._resolve(key)
+        if val is None:
+            raise KeyError(key)
+        return val
+
+    def get(self, key: str, default: int | None = None) -> int | None:
+        val = self._resolve(key)
+        return default if val is None else val
+
+
 def _report_genome_taxids() -> dict[str, int]:
     taxids: dict[str, int] = {}
+    if not REPORT_PATH.is_file():
+        return taxids
     for line in REPORT_PATH.read_text(encoding="utf-8").splitlines():
         if line.strip():
             record = json.loads(line)
             accession, _name, taxon_id = _report_identity(record)
             taxids[accession] = taxon_id
+            taxids.setdefault(iss_key(accession), taxon_id)
     return taxids
+
+
+def _realized_genome_taxids() -> _GenomeTaxidLookup:
+    """Build genome-id -> taxid lookup covering assembly reports, taxon_values.tsv, and parameters.yaml."""
+    taxids = _report_genome_taxids()
+    for tv_path in (
+        WORK / "ground_truth" / "taxon_values.tsv",
+        WORK.parent / "ground_truth" / "taxon_values.tsv",
+    ):
+        if not tv_path.is_file() or tv_path.stat().st_size == 0:
+            continue
+        lines = tv_path.read_text(encoding="utf-8").splitlines()
+        if len(lines) < 2:
+            continue
+        header = lines[0].split("\t")
+        idx = {col: i for i, col in enumerate(header)}
+        for row_line in lines[1:]:
+            if not row_line.strip():
+                continue
+            parts = row_line.split("\t")
+            raw_tid = ""
+            if "record_taxid" in idx and idx["record_taxid"] < len(parts):
+                raw_tid = parts[idx["record_taxid"]].strip()
+            if not raw_tid and "taxon" in idx and idx["taxon"] < len(parts):
+                raw_tid = parts[idx["taxon"]].strip()
+            if not raw_tid or not raw_tid.isdigit():
+                continue
+            tid = int(raw_tid)
+            if "genome" in idx and idx["genome"] < len(parts) and parts[idx["genome"]].strip():
+                taxids.setdefault(parts[idx["genome"]].strip(), tid)
+            if "accession" in idx and idx["accession"] < len(parts) and parts[idx["accession"]].strip():
+                acc = parts[idx["accession"]].strip()
+                taxids.setdefault(acc, tid)
+                taxids.setdefault(iss_key(acc), tid)
+    for params_path in (
+        WORK / "contract" / "parameters.yaml",
+        WORK.parent / "contract" / "parameters.yaml",
+    ):
+        if not params_path.is_file() or params_path.stat().st_size == 0:
+            continue
+        try:
+            import yaml
+
+            params = yaml.safe_load(params_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        genomes = params.get("genomes") or []
+        accessions = params.get("accessions") or []
+        if isinstance(genomes, list) and isinstance(accessions, list):
+            for genome_name, acc in zip(genomes, accessions):
+                tid = taxids.get(str(acc)) or taxids.get(iss_key(str(acc)))
+                if tid is not None:
+                    taxids.setdefault(str(genome_name), tid)
+    return _GenomeTaxidLookup(taxids)
 
 
 def _requested_truth(parents: dict[int, int], ranks: dict[int, str]):
@@ -834,33 +920,72 @@ def _requested_truth(parents: dict[int, int], ranks: dict[int, str]):
     return requested_truth_from_counts(counts, rank=SCORE_RANK, origin="abundance.csv")
 
 
+def _realized_truth_from_iss_fastq(
+    r1: Path,
+    genome_taxids: _GenomeTaxidLookup,
+    parents: dict[int, int],
+    ranks: dict[int, str],
+):
+    """Recover realized species fractions from Samovar ISS FASTQ read headers (``@<iss_key>|<contig>_...``)."""
+    from metametro.bench.scoring.profiling.universal.abundance import ProfilingTruth
+
+    counts: dict[int, int] = {}
+    total = 0
+    with r1.open("r", encoding="utf-8", errors="replace") as handle:
+        for line_no, line in enumerate(handle):
+            if line_no % 4 != 0 or not line.startswith("@"):
+                continue
+            header = line[1:].split(None, 1)[0]
+            if header.endswith("/1") or header.endswith("/2"):
+                header = header[:-2]
+            token = header.split("|", 1)[0] if "|" in header else header.split("_", 1)[0]
+            taxid = genome_taxids.get(token)
+            if taxid is None:
+                return None
+            species = rank_taxon(taxid, parents, ranks, SCORE_RANK)
+            if species is None:
+                return None
+            counts[species] = counts.get(species, 0) + 1
+            total += 1
+    if total == 0:
+        return None
+    rel = {tid: cnt / total for tid, cnt in counts.items()}
+    return ProfilingTruth(
+        abundances=rel,
+        source="realized",
+        rank=SCORE_RANK,
+        origin=r1.name,
+        total_fragments=total,
+    )
+
+
 def _realized_truth(parents: dict[int, int], ranks: dict[int, str]):
-    """Realized species fractions from simulated read metadata when present (S5.6 ``source="realized"``)."""
+    """Realized species fractions from simulated read metadata or ISS FASTQ headers when present (S5.6)."""
     from metametro.bench.scoring.profiling.universal.abundance import realized_truth_from_read_metadata
 
     candidates = [
         WORK / "ground_truth" / "read_to_genome.tsv",
         WORK / "reads" / "metadata.tsv",
+        WORK / "metadata.tsv",
         WORK.parent / "ground_truth" / "read_to_genome.tsv",
         WORK.parent / "reads" / "metadata.tsv",
+        WORK.parent / "metadata.tsv",
     ]
+    genome_taxids = _realized_genome_taxids()
     truth_file = next((p for p in candidates if p.is_file() and p.stat().st_size > 0), None)
-    if truth_file is None:
-        return None
-    genome_taxids = _report_genome_taxids()
-    return realized_truth_from_read_metadata(
-        truth_file,
-        genome_taxids,
-        parents,
-        ranks,
-        rank=SCORE_RANK,
-        origin=truth_file.name,
-    )
-
-
-def _truth(parents: dict[int, int], ranks: dict[int, str]) -> dict[int, float]:
-    """Requested species read fractions from ``abundance.csv`` (backwards-compatible wrapper)."""
-    return _requested_truth(parents, ranks).abundances
+    if truth_file is not None:
+        return realized_truth_from_read_metadata(
+            truth_file,
+            genome_taxids,
+            parents,
+            ranks,
+            rank=SCORE_RANK,
+            origin=truth_file.name,
+        )
+    sim = _simulated_reads()
+    if sim is not None:
+        return _realized_truth_from_iss_fastq(sim[0], genome_taxids, parents, ranks)
+    return None
 
 
 def stage_compare() -> None:

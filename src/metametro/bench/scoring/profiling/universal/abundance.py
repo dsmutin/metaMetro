@@ -68,10 +68,13 @@ def requested_truth_from_counts(
     """Build a ``requested`` ``ProfilingTruth`` from requested taxon counts or weights."""
     cleaned: dict[int, float] = {}
     for taxon_id, value in counts.items():
-        if value < 0:
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ContractError([f"requested count for taxon {taxon_id} must be finite, got {value!r}"])
+        if fval < 0:
             raise ContractError([f"requested count for taxon {taxon_id} must be non-negative"])
-        if value > 0:
-            cleaned[int(taxon_id)] = cleaned.get(int(taxon_id), 0.0) + float(value)
+        if fval > 0:
+            cleaned[int(taxon_id)] = cleaned.get(int(taxon_id), 0.0) + fval
     total = sum(cleaned.values())
     rel = {k: v / total for k, v in cleaned.items()} if total > 0 else {}
     return ProfilingTruth(
@@ -106,7 +109,10 @@ def realized_truth_from_read_metadata(
     if (parents is None) != (ranks is None):
         raise ContractError(["parents and ranks must both be provided or both be None"])
 
-    rows = load_read_metadata(path)
+    try:
+        rows = load_read_metadata(path)
+    except ValueError as exc:
+        raise ContractError([f"invalid read metadata file {path}: {exc}"]) from exc
     fragments: dict[str, tuple[str, bool]] = {}
     for row in rows:
         frag_id = _strip_mate_suffix(row["read_id"])
@@ -337,6 +343,16 @@ def compare_requested_vs_realized(
         real_abund = realized.abundances
     else:
         real_abund = realized
+    if (
+        isinstance(requested, ProfilingTruth)
+        and isinstance(realized, ProfilingTruth)
+        and requested.rank
+        and realized.rank
+        and requested.rank != realized.rank
+    ):
+        raise ContractError(
+            [f"cannot compare requested rank {requested.rank!r} against realized rank {realized.rank!r}"]
+        )
     return abundance_scores(real_abund, req_abund, minimum=minimum)
 
 
