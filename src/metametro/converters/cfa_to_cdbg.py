@@ -210,6 +210,7 @@ def cfa_to_cdbg(cfa: CfaGraph) -> Cdbg:
         labels=None if cfa.labels is None else [dict(row) for row in cfa.labels],
         colouring_classes=None if cfa.colouring_classes is None else [dict(row) for row in cfa.colouring_classes],
         color_relations=None if cfa.color_relations is None else [dict(row) for row in cfa.color_relations],
+        color_weights=None if cfa.color_weights is None else [dict(row) for row in cfa.color_weights],
     )
 
 

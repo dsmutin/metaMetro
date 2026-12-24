@@ -118,6 +118,10 @@ def colour_cfa(
     )
     graph.colouring_classes = None if cfa.colouring_classes is None else [dict(row) for row in cfa.colouring_classes]
     graph.color_relations = None if cfa.color_relations is None else [dict(row) for row in cfa.color_relations]
+    graph.color_weights = None if cfa.color_weights is None else [dict(row) for row in cfa.color_weights]
+    from metametro.contracts.color_weights import drop_weights_outside_colours
+
+    drop_weights_outside_colours(graph, kind="cfa")
     validate_cfa(graph)
     return graph
 

@@ -31,7 +31,8 @@ cfa/
 ├── colors.tsv       # optional
 ├── labels.tsv       # optional
 ├── colouring_classes.tsv  # optional
-└── color_relations.tsv    # optional
+├── color_relations.tsv    # optional
+└── color_weights.tsv      # optional
 ```
 
 `metadata.yaml` requires `schema_version`, `graph_id`, and `graph_type`. A `de_bruijn` graph also requires integer `k > 0`.
@@ -58,6 +59,14 @@ Declared feature types are `float`, `int`, `str`, `color_set`, and `orientation`
 `nodes.fna` holds one unique `node_id` per record. The alphabet is `ACGTN` after ASCII uppercasing. `nodes.tsv` starts with `node_id`. `edges.tsv` starts with `edge_id`, `source`, `target`. Sources and targets must name existing nodes.
 
 `colors.tsv` uses integer `color_id` plus `namespace` and `value` (`name` is accepted as an alias of `value`). A `color_set` cell is a comma-separated list of those ids, for example `0,1`. `labels.tsv` is `label_id`, `namespace`, `value`. Taxonomy, functional annotation, and sample colour stay in different namespaces. Sample colour is not a taxonomic label. `filter_colours` keeps a namespace or an explicit list of colour ids on a CFA, a CDBG, or a CGT. It does not change topology or features.
+
+### Colour weights
+
+A CFA or CDBG directory may store colour weights in the optional file `color_weights.tsv` (`target_type`, `target_id`, `color_id`, `weight`). `target_type` is `node` or `edge`. In a CDBG, `node` targets are CFA node ids from `mapping.tsv`, and `edge` targets are CFA edge ids (internal edges and links), so the file is the same in both formats. A weight is a number in [0, 1]. The colour must be on that node or edge, and a target/colour pair may appear only once. A graph without the file loads unchanged.
+
+`colour_from_kraken2_file_weighted` paints the same `kraken2` colours as `colour_from_kraken2_file` and writes each taxid's share of the sequence's hitlist k-mers, with unclassified k-mers (taxid 0) counted in the total. An edge gets the smaller of the two endpoint shares for each taxid both endpoints carry. Which colour an unclassified node gets is still open (#1356).
+
+`cfa_to_cdbg`, `cdbg_to_cfa`, and `colour_cfa` keep the weights. `filter_colours` and gold stripping drop weights whose colour left the target. `cdbg_to_cgt` writes `node_color_weights.npy` and `edge_color_weights.npy` when the file is present: a unitig weight is the mean of the weights of its CFA members that carry that colour, and a link weight is the stored edge weight, or 0 when none is stored.
 
 ### Colouring classes
 
@@ -93,6 +102,7 @@ cdbg/
 ├── labels.tsv       # optional dictionary only
 ├── colouring_classes.tsv  # optional, copied from CFA
 ├── color_relations.tsv    # optional, copied from CFA
+├── color_weights.tsv      # optional, copied from CFA
 └── annotations/     # optional; omitted when the graph has no layers
     ├── layers.yaml
     ├── <namespace>__<feature>__<target_type>.tsv       # categories
@@ -185,7 +195,7 @@ Features, training labels, colours, predictions, and confidence are different ob
 
 `indices[j]`, `edge_features[j]`, `edge_labels[j]`, and `edge_colors[j]` are the same directed adjacency entry. Node row `i` matches dense id `i`. Feature names and dtypes are in `metadata.yaml`. Colour columns follow sorted `color_id`. For this minimal schema the colour matrix is dense; a bitset or a sparse matrix is a non-breaking physical choice as long as the node-to-colour-set semantics stay the same.
 
-`C` is a `uint8` membership mask with values 0 and 1. Node and edge masks have the same width. An optional float32 channel, `node_color_weights.npy` and `edge_color_weights.npy`, stores a score in `[0, 1]` on those same columns. A directory that omits both files has no probability channel and still loads. A positive weight requires mask value 1. The weights are not features and are not concatenated into `X`. A hard Kraken taxid stays a mask bit. Only `cgt_from_csr` fills the weight channel: the Kraken2 and Kaiju colourings and `cdbg_to_cgt` write mask bits only, so no Kraken2 or Kaiju score is stored in it. Contig colouring from Kraken2 or Kaiju is `colour_from_kraken2_file` / `colour_from_kaiju_file`, registered as auto colourings on `benchbuild`.
+`C` is a `uint8` membership mask with values 0 and 1. Node and edge masks have the same width. An optional float32 channel, `node_color_weights.npy` and `edge_color_weights.npy`, stores a score in `[0, 1]` on those same columns. A directory that omits both files has no probability channel and still loads. A positive weight requires mask value 1. The weights are not features and are not concatenated into `X`. A hard Kraken taxid stays a mask bit. `cgt_from_csr` fills the weight channel directly. `cdbg_to_cgt` fills it from `color_weights.tsv` when the CDBG has that file (#1355); otherwise it writes mask bits only. The Kaiju colouring stores no score. Contig colouring from Kraken2 or Kaiju is `colour_from_kraken2_file` / `colour_from_kaiju_file`, registered as auto colourings on `benchbuild`.
 
 `cgt_from_csr` builds a CGT from an external CSR adjacency, the layout used by a VAEGbin bundle. It does not compact a CFA and it does not allocate a dense `N×N` matrix. The caller supplies node ids. When CFA ids are omitted, each node id is stored as its own single CFA id; that id is the caller's, not a biological name assigned here. Edge features are optional. A 1-d vector is the column `weight`. Missing edge features stay width 0; the converter does not fill them with ones. Within each CSR row, targets are sorted and edge features, edge colours, and edge colour weights move with that slot. A repeated target in one row is an error. If node colours are passed and edge colours are not, every edge is uncoloured at the same colour width. Colours are not copied into `X`.
 

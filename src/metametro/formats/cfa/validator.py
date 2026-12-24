@@ -192,6 +192,9 @@ def validate_cfa(graph: CfaGraph) -> None:
     from metametro.contracts.colouring_classes import colouring_class_errors
 
     errors.extend(colouring_class_errors(graph, kind="cfa"))
+    from metametro.contracts.color_weights import color_weight_errors
+
+    errors.extend(color_weight_errors(graph, kind="cfa"))
     if errors:
         raise ContractError(errors)
 

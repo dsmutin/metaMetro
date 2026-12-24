@@ -137,6 +137,9 @@ def validate_cdbg(graph: Cdbg) -> None:
     from metametro.contracts.colouring_classes import colouring_class_errors
 
     errors.extend(colouring_class_errors(graph, kind="cdbg"))
+    from metametro.contracts.color_weights import color_weight_errors
+
+    errors.extend(color_weight_errors(graph, kind="cdbg"))
     if errors:
         raise ContractError(errors)
 

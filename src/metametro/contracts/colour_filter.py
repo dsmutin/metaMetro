@@ -20,6 +20,7 @@ from typing import Sequence
 import numpy as np
 
 from metametro.contracts.colouring import GOLD_NAMESPACES
+from metametro.contracts.color_weights import drop_weights_outside_colours
 from metametro.contracts.colouring_classes import drop_relations_outside_palette
 from metametro.errors import ContractError
 from metametro.formats.cdbg.model import Cdbg
@@ -168,6 +169,7 @@ def _filter_cfa(graph: CfaGraph, keep: set[int], namespace: str | None) -> CfaGr
         copied.colors = [row for row in copied.colors if int(str(row["color_id"]).strip()) in keep]
     _note(copied.metadata, keep, namespace)
     drop_relations_outside_palette(copied)
+    drop_weights_outside_colours(copied, kind="cfa")
     validate_cfa(copied)
     return copied
 
@@ -196,6 +198,7 @@ def _filter_cdbg(graph: Cdbg, keep: set[int], namespace: str | None) -> Cdbg:
         copied.colors = [row for row in copied.colors if int(str(row["color_id"]).strip()) in keep]
     _note(copied.metadata, keep, namespace)
     drop_relations_outside_palette(copied)
+    drop_weights_outside_colours(copied, kind="cdbg")
     validate_cdbg(copied)
     return copied
 

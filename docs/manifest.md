@@ -59,7 +59,7 @@ For the graph-linked class, #1354 adds a representation of relations between col
 - A weight channel exists only in CGT: optional `node_color_weights.npy` and `edge_color_weights.npy`, float32 scores on the same colour columns. Only `cgt_from_csr` fills it. CFA and CDBG have no weight channel.
 - The Kraken2 parser reads hitlist k-mer counts and discards them (`src/metametro/contracts/classifiers.py`), so no Kraken2 or Kaiju weight is stored.
 
-Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355.
+Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355. #1355 stores them in the optional file `color_weights.tsv` (see `docs/formats.md`, "Colour weights") and carries them into the CGT weight arrays.
 
 ## 6. Output format for downstream tools
 
