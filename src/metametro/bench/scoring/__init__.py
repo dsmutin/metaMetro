@@ -1,14 +1,20 @@
 """Benchmark scoring helpers."""
 
 from metametro.bench.scoring.profiling.universal.abundance import (
+    TRUTH_SOURCES,
+    ProfilingTruth,
     abundance_scores,
     bray_curtis,
+    compare_requested_vs_realized,
     jaccard,
     l1,
     pearson,
     presence_f1,
     presence_scores,
     r_squared,
+    realized_truth_from_read_metadata,
+    requested_truth_from_counts,
+    score_profiling,
     spearman,
 )
 from metametro.bench.scoring.read_binning.universal.kraken2 import (
@@ -22,11 +28,14 @@ from metametro.bench.scoring.read_binning.universal.kraken2 import (
 )
 
 __all__ = [
+    "ProfilingTruth",
     "ReadBinningScore",
     "SUPPORTED_RANKS",
+    "TRUTH_SOURCES",
     "abundance_scores",
     "bray_curtis",
     "classify_read_call",
+    "compare_requested_vs_realized",
     "jaccard",
     "l1",
     "load_taxdump_nodes",
@@ -35,7 +44,10 @@ __all__ = [
     "presence_f1",
     "presence_scores",
     "r_squared",
+    "realized_truth_from_read_metadata",
+    "requested_truth_from_counts",
     "score_kraken2_output",
+    "score_profiling",
     "score_read_binning",
     "spearman",
 ]

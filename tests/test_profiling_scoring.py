@@ -141,10 +141,10 @@ def test_ncbi_pipeline_metric_row_uses_canonical_scores_without_metamalevich(mon
         {"f1": 0.8, "accuracy": 0.9},
     )
     fields = row.split("\t")
-    # 14 columns: method, graph, weight, l1, bray_curtis, pearson, spearman, r2,
+    # 15 columns: method, graph, weight, truth_source, l1, bray_curtis, pearson, spearman, r2,
     # presence_f1, presence_precision, presence_recall, jaccard, node_f1, node_accuracy
-    assert len(fields) == 14
-    assert fields[0:3] == ["kraken2", "reads", "read_count"]
-    assert float(fields[11]) == pytest.approx(1 / 3, rel=1e-5)  # jaccard
-    assert fields[12] == "0.8"
-    assert fields[13] == "0.9"
+    assert len(fields) == 15
+    assert fields[0:4] == ["kraken2", "reads", "read_count", "requested"]
+    assert float(fields[12]) == pytest.approx(1 / 3, rel=1e-5)  # jaccard
+    assert fields[13] == "0.8"
+    assert fields[14] == "0.9"
