@@ -162,13 +162,16 @@ def l1(predicted: dict[int, float], truth: dict[int, float]) -> float:
     return sum(abs(predicted.get(key, 0.0) - truth_rel.get(key, 0.0)) for key in keys)
 
 
-def bray_curtis(predicted: dict[int, float], truth: dict[int, float]) -> float:
-    """Bray–Curtis distance on the same rescaling as ``l1``."""
+def bray_curtis(predicted: dict[int, float], truth: dict[int, float]) -> float | None:
+    """Bray–Curtis distance on the same rescaling as ``l1``.
+
+    Returns ``None`` when ``union <= 0`` (no positive mass on either side; S5.8).
+    """
     truth_rel = _rescale_truth(truth)
     keys = set(truth_rel) | set(predicted)
     union = sum(predicted.get(key, 0.0) + truth_rel.get(key, 0.0) for key in keys)
     if union <= 0:
-        return 0.0
+        return None
     shared = sum(min(predicted.get(key, 0.0), truth_rel.get(key, 0.0)) for key in keys)
     return 1.0 - (2.0 * shared / union)
 
@@ -222,10 +225,12 @@ def presence_scores(
     truth: dict[int, float],
     *,
     minimum: float = 0.0,
-) -> dict[str, float]:
-    """Set precision, recall, F1, Jaccard, and TP/FP/FN for taxa with abundance > ``minimum``.
+) -> dict[str, Any]:
+    """Set precision, recall, F1, Jaccard, TP/FP/FN, and ``unavailable_reasons`` for taxa > ``minimum``.
 
-    Taxon 0 (unclassified) is ignored.
+    Taxon 0 (unclassified) is ignored. Under S5.8, empty-denominator cases return ``None``
+    with a machine-readable reason in ``unavailable_reasons`` rather than ``0.0``, while
+    non-empty disjoint sets return real ``0.0``.
     """
     truth_ids = {taxon_id for taxon_id, value in truth.items() if taxon_id != 0 and value > minimum}
     pred_ids = {taxon_id for taxon_id, value in predicted.items() if taxon_id != 0 and value > minimum}
@@ -233,10 +238,41 @@ def presence_scores(
     fp = len(pred_ids - truth_ids)
     fn = len(truth_ids - pred_ids)
     union = len(truth_ids | pred_ids)
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    f1 = 2.0 * precision * recall / (precision + recall) if precision + recall else 0.0
-    jacc = tp / union if union else 0.0
+    reasons: dict[str, str] = {}
+
+    if tp + fp > 0:
+        precision: float | None = tp / (tp + fp)
+    else:
+        precision = None
+        reasons["precision"] = "no_predicted_taxa"
+
+    if tp + fn > 0:
+        recall: float | None = tp / (tp + fn)
+    else:
+        recall = None
+        reasons["recall"] = "no_truth_taxa"
+
+    if union == 0:
+        f1: float | None = None
+        reasons["f1"] = "empty_truth_and_predicted"
+    elif tp + fn == 0:
+        f1 = None
+        reasons["f1"] = "no_truth_taxa"
+    elif tp + fp == 0:
+        f1 = None
+        reasons["f1"] = "no_predicted_taxa"
+    elif tp == 0:
+        f1 = 0.0
+    else:
+        assert precision is not None and recall is not None
+        f1 = 2.0 * precision * recall / (precision + recall)
+
+    if union == 0:
+        jacc: float | None = None
+        reasons["jaccard"] = "empty_union"
+    else:
+        jacc = tp / union
+
     return {
         "precision": precision,
         "recall": recall,
@@ -245,16 +281,17 @@ def presence_scores(
         "tp": float(tp),
         "fp": float(fp),
         "fn": float(fn),
+        "unavailable_reasons": reasons,
     }
 
 
-def presence_f1(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> float:
-    """Set F1 of taxa whose abundance is above ``minimum``. Taxon 0 is ignored."""
+def presence_f1(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> float | None:
+    """Set F1 of taxa whose abundance is above ``minimum`` (``None`` when either set is empty; S5.8)."""
     return presence_scores(predicted, truth, minimum=minimum)["f1"]
 
 
-def jaccard(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> float:
-    """Set Jaccard index ``|P ∩ T| / |P ∪ T|`` of taxa with abundance > ``minimum``. Taxon 0 is ignored."""
+def jaccard(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> float | None:
+    """Set Jaccard index ``|P ∩ T| / |P ∪ T|`` for taxa > ``minimum`` (``None`` when both sets are empty; S5.8)."""
     return presence_scores(predicted, truth, minimum=minimum)["jaccard"]
 
 
@@ -263,8 +300,8 @@ def abundance_scores(
     truth: dict[int, float],
     *,
     minimum: float = 0.0,
-) -> dict[str, float | None]:
-    """Unified profiling metrics on relative abundances.
+) -> dict[str, Any]:
+    """Unified profiling metrics on relative abundances with ``unavailable_reasons`` (S5.5, S5.8).
 
     ``truth`` is rescaled to sum to 1. ``predicted`` is used as given (non-positive
     entries are filtered out before computing correlation vectors and distances so
@@ -275,19 +312,42 @@ def abundance_scores(
     keys = sorted(set(truth_rel) | set(pred_rel))
     xs = [truth_rel.get(key, 0.0) for key in keys]
     ys = [pred_rel.get(key, 0.0) for key in keys]
+    bc = bray_curtis(pred_rel, truth_rel)
     p = pearson(xs, ys)
     s = spearman(xs, ys)
+    r2_val = r_squared(p)
     presence = presence_scores(predicted, truth, minimum=minimum)
+
+    reasons: dict[str, str] = {}
+    if bc is None:
+        reasons["bray_curtis"] = "empty_union"
+    if p is None:
+        reasons["pearson"] = "fewer_than_two_taxa" if len(xs) < 2 else "zero_variance"
+    if s is None:
+        reasons["spearman"] = "fewer_than_two_taxa" if len(xs) < 2 else "zero_variance"
+    if r2_val is None:
+        reasons["r2"] = reasons["pearson"]
+    pres_reasons = presence["unavailable_reasons"]
+    for src_key, dst_key in (
+        ("f1", "presence_f1"),
+        ("precision", "presence_precision"),
+        ("recall", "presence_recall"),
+        ("jaccard", "jaccard"),
+    ):
+        if src_key in pres_reasons:
+            reasons[dst_key] = pres_reasons[src_key]
+
     return {
         "l1": l1(pred_rel, truth_rel),
-        "bray_curtis": bray_curtis(pred_rel, truth_rel),
+        "bray_curtis": bc,
         "pearson": p,
         "spearman": s,
-        "r2": r_squared(p),
+        "r2": r2_val,
         "presence_f1": presence["f1"],
         "presence_precision": presence["precision"],
         "presence_recall": presence["recall"],
         "jaccard": presence["jaccard"],
+        "unavailable_reasons": reasons,
     }
 
 

@@ -329,7 +329,7 @@ def r_squared(pearson: float | None) -> float | None:
     return _r_squared(pearson)
 
 
-def presence_f1(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> dict[str, float]:
+def presence_f1(predicted: dict[int, float], truth: dict[int, float], *, minimum: float = 0.0) -> dict[str, object]:
     """Set presence metrics (precision, recall, F1, Jaccard) delegated to ``scoring.profiling.universal.abundance``."""
     from metametro.bench.scoring.profiling.universal.abundance import presence_scores
 

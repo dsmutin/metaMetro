@@ -1046,23 +1046,24 @@ def _metric_row(method, graph, weight, predicted, truth, node_scores, *, truth_s
     scores = score_profiling(predicted, truth, truth_source=truth_source)
     node_f1 = "" if node_scores is None else f"{node_scores['f1']:.6g}"
     node_acc = "" if node_scores is None else f"{node_scores['accuracy']:.6g}"
-    pearson = scores["pearson"]
-    r2 = scores["r2"]
+    def _fmt(val: float | None) -> str:
+        return "" if val is None else f"{val:.6g}"
+
     return "\t".join(
         [
             method,
             graph,
             weight,
             scores["truth_source"],
-            f"{scores['l1']:.6g}",
-            f"{scores['bray_curtis']:.6g}",
-            "" if pearson is None else f"{pearson:.6g}",
-            "" if scores["spearman"] is None else f"{scores['spearman']:.6g}",
-            "" if r2 is None else f"{r2:.6g}",
-            f"{scores['presence_f1']:.6g}",
-            f"{scores['presence_precision']:.6g}",
-            f"{scores['presence_recall']:.6g}",
-            f"{scores['jaccard']:.6g}",
+            _fmt(scores["l1"]),
+            _fmt(scores["bray_curtis"]),
+            _fmt(scores["pearson"]),
+            _fmt(scores["spearman"]),
+            _fmt(scores["r2"]),
+            _fmt(scores["presence_f1"]),
+            _fmt(scores["presence_precision"]),
+            _fmt(scores["presence_recall"]),
+            _fmt(scores["jaccard"]),
             node_f1,
             node_acc,
         ]
