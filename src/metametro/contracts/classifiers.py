@@ -1,4 +1,4 @@
-"""Colour a CFA from Kraken2 or Kaiju contig calls.
+"""Colour a CFA from Kraken2, Kaiju, or Metax contig calls.
 
 These colours are classifier evidence. They are not simulation taxon ids.
 A half-community database is the full parent pin's ``db`` genomes; the
@@ -7,6 +7,8 @@ metagenome and graph may be the half set.
 
 from __future__ import annotations
 
+import gzip
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,6 +18,16 @@ from metametro.contracts.color_weights import format_weight
 from metametro.contracts.colouring import paint_namespace
 from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
+
+_METAX_HEADER_FIRST = frozenset({"read_id", "read", "seq", "seq_id", "query"})
+
+
+def _read_text_maybe_gzip(path: Path) -> str:
+    """Read UTF-8 text from ``path``, transparently decompressing gzip files."""
+    raw = Path(path).read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        return gzip.decompress(raw).decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace")
 
 
 def parse_kraken2_hits(path: Path) -> dict[str, dict[int, float]]:
@@ -92,6 +104,99 @@ def parse_kaiju_output(path: Path) -> dict[str, list[int]]:
     return found
 
 
+def _is_int_token(token: str) -> bool:
+    stripped = token.strip()
+    if not stripped:
+        return False
+    if stripped[0] == "-":
+        return len(stripped) > 1 and stripped[1:].isdigit()
+    return stripped.isdigit()
+
+
+def parse_metax_hits(path: Path) -> dict[str, dict[int, float]]:
+    """Map sequence id to taxid -> share from a Metax classification file.
+
+    Accepts plain or gzip-compressed files in any of three tab-separated shapes:
+
+    - Metax v2 ``<prefix>.classify.txt.gz`` / ``.classify.txt``: optional
+      ``#`` metadata/header lines followed by five columns
+      ``read_id``, ``taxid``, ``rank``, ``taxids``, ``shares`` where multiple
+      taxids and shares are separated by ``;``.
+    - Early Metax ``classify.txt``: ``read_name``, ``taxon_name``, ``taxid``,
+      ``rank``, ... (weight 1.0).
+    - Two-column ``seq_id\ttaxid`` tables emitted by SamovaR's Metax adapter
+      (optional header row, weight 1.0).
+
+    Taxids ``<= 0`` and zero-weight entries are dropped. Unclassified rows
+    contribute an empty hit map.
+    """
+    text = _read_text_maybe_gzip(path)
+    if text.strip() == "":
+        raise ContractError([f"empty Metax output: {path}"])
+    found: dict[str, dict[int, float]] = {}
+    saw_data = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            raise ContractError([f"metax line has fewer than 2 columns: {line[:80]}"])
+        if not saw_data and parts[0].strip().lower() in _METAX_HEADER_FIRST and not _is_int_token(parts[1]):
+            continue
+        saw_data = True
+        seq_id = parts[0].strip()
+        if not seq_id:
+            raise ContractError([f"metax line has empty sequence id: {line[:80]}"])
+        hits: dict[int, float] = {}
+        if len(parts) >= 5 and _is_int_token(parts[1]):
+            tax_tokens = [tok.strip() for tok in parts[3].split(";") if tok.strip()]
+            share_tokens = [tok.strip() for tok in parts[4].split(";") if tok.strip()]
+            if tax_tokens or share_tokens:
+                if len(tax_tokens) != len(share_tokens):
+                    raise ContractError([f"metax line has mismatched taxids and shares: {line[:80]}"])
+                for tax_tok, share_tok in zip(tax_tokens, share_tokens):
+                    if not _is_int_token(tax_tok):
+                        raise ContractError([f"metax line has invalid taxid {tax_tok!r}: {line[:80]}"])
+                    try:
+                        share = float(share_tok)
+                    except ValueError as exc:
+                        raise ContractError([f"metax line has invalid share {share_tok!r}: {line[:80]}"]) from exc
+                    if not math.isfinite(share) or share < 0.0:
+                        raise ContractError([f"metax line has non-finite or negative share {share_tok!r}: {line[:80]}"])
+                    tax_id = int(tax_tok)
+                    if tax_id > 0 and share > 0.0:
+                        hits[tax_id] = hits.get(tax_id, 0.0) + share
+            else:
+                tax_id = int(parts[1].strip())
+                if tax_id > 0:
+                    hits[tax_id] = 1.0
+        elif _is_int_token(parts[1]):
+            tax_id = int(parts[1].strip())
+            if tax_id > 0:
+                hits[tax_id] = 1.0
+        elif len(parts) >= 3 and _is_int_token(parts[2]):
+            tax_id = int(parts[2].strip())
+            if tax_id > 0:
+                hits[tax_id] = 1.0
+        else:
+            raise ContractError([f"metax line has invalid taxid column: {line[:80]}"])
+        existing = found.get(seq_id)
+        if existing is None:
+            found[seq_id] = {tid: hits[tid] for tid in sorted(hits)}
+        else:
+            merged = dict(existing)
+            for tid, weight in hits.items():
+                merged[tid] = max(merged.get(tid, 0.0), weight)
+            found[seq_id] = {tid: merged[tid] for tid in sorted(merged)}
+    return found
+
+
+def parse_metax_output(path: Path) -> dict[str, list[int]]:
+    """Map sequence id to classified Metax taxids. Taxid 0 is dropped."""
+    return {seq_id: sorted(hits) for seq_id, hits in parse_metax_hits(path).items()}
+
+
 def colour_from_calls(
     cfa: CfaGraph,
     calls: Mapping[str, list[int]],
@@ -140,6 +245,74 @@ def colour_from_kraken2_file(cfa: CfaGraph, path: Path, *, operation: str = "mer
 def colour_from_kaiju_file(cfa: CfaGraph, path: Path, *, operation: str = "merge") -> CfaGraph:
     """Paint ``kaiju`` colours from an existing Kaiju contig output."""
     return colour_from_calls(cfa, parse_kaiju_output(path), namespace="kaiju", operation=operation)
+
+
+def colour_from_metax_file(cfa: CfaGraph, path: Path, *, operation: str = "merge") -> CfaGraph:
+    """Paint ``metax`` colours from an existing Metax classification file."""
+    return colour_from_calls(cfa, parse_metax_output(path), namespace="metax", operation=operation)
+
+
+def _resolve_metax_db(db: Path) -> tuple[str, Path] | None:
+    """Detect Metax database layout: ``("v2", path)`` or ``("v09", json_path)``.
+
+    Metax 2.x writes ``metax_db.mxi`` / ``metax_db.tsv.gz`` into a directory.
+    Metax 0.9.x (as pinned by SAMOVAR) uses ``metax_db.json`` (or ``*.json``),
+    either passed directly or inside ``db``.
+    """
+    path = Path(db)
+    if path.is_file():
+        if path.name.endswith(".json"):
+            return ("v09", path)
+        if path.name.endswith((".tsv.gz", ".mxi")):
+            return ("v2", path.parent)
+        return None
+    if not path.is_dir():
+        return None
+    if (path / "metax_db.mxi").is_file() or (path / "metax_db.tsv.gz").is_file():
+        return ("v2", path)
+    if (path / "metax_db.json").is_file():
+        return ("v09", path / "metax_db.json")
+    jsons = sorted(item for item in path.glob("*.json") if item.is_file())
+    if jsons:
+        return ("v09", jsons[0])
+    return None
+
+
+def metax_db_ready(db: Path) -> bool:
+    """Return ``True`` when ``db`` is a Metax 2.x or 0.9.x database."""
+    return _resolve_metax_db(db) is not None
+
+
+def _has_nodes_dmp(directory: Path) -> bool:
+    return (directory / "nodes.dmp").is_file() or (directory / "nodes.dmp.gz").is_file()
+
+
+def _resolve_metax_dmp_dir(db: Path, dmp_dir: Path | None) -> Path | None:
+    import os
+
+    if dmp_dir is not None:
+        resolved = Path(dmp_dir)
+        if not resolved.is_dir() or not _has_nodes_dmp(resolved):
+            raise ContractError([f"Metax taxonomy dump is missing nodes.dmp: {resolved}"])
+        return resolved
+    base = Path(db) if Path(db).is_dir() else Path(db).parent
+    for candidate in (base / "taxdmp", base / "taxonomy", base):
+        if candidate.is_dir() and _has_nodes_dmp(candidate):
+            return candidate
+    env_dmp = os.environ.get("METAX_DMP_DIR", "").strip()
+    if env_dmp:
+        cand = Path(env_dmp)
+        if cand.is_dir() and _has_nodes_dmp(cand):
+            return cand
+    return None
+
+
+def _metax_prefix(output: Path) -> Path:
+    text = str(output)
+    for suffix in (".classify.txt.gz", ".classify.txt"):
+        if text.endswith(suffix):
+            return Path(text[: -len(suffix)])
+    return Path(output)
 
 
 def run_kraken2(fasta: Path, db: Path, output: Path, *, threads: int = 4) -> Path:
@@ -216,25 +389,96 @@ def run_kaiju(fasta: Path, db: Path, output: Path, *, threads: int = 4) -> Path:
     return output
 
 
-def colour_from_kraken2_file_weighted(cfa: CfaGraph, path: Path, *, operation: str = "merge") -> CfaGraph:
-    """Paint ``kraken2`` colours and store each taxid's hitlist share as its weight.
+def run_metax(
+    fasta: Path,
+    db: Path,
+    output: Path,
+    *,
+    dmp_dir: Path | None = None,
+    threads: int = 4,
+    sequencer: str = "Illumina",
+) -> Path:
+    """Classify ``fasta`` with Metax (2.x ``metax_db.mxi`` or 0.9.x ``metax_db.json``).
 
-    Node weights are the hitlist shares. An edge gets the smaller of the two
-    endpoint shares for each taxid both endpoints carry.
+    ``metax`` must be on PATH. ``output`` may be either an output prefix or a
+    target ``.classify.txt.gz`` / ``.classify.txt`` path; returns the written
+    classification file.
     """
-    hits = parse_kraken2_hits(path)
+    program = shutil.which("metax")
+    if program is None:
+        raise ContractError(["metax is not on PATH"])
+    resolved = _resolve_metax_db(db)
+    if resolved is None:
+        raise ContractError([f"Metax database is missing index files (metax_db.mxi or metax_db.json): {db}"])
+    layout, db_target = resolved
+    resolved_dmp = _resolve_metax_dmp_dir(db_target, dmp_dir)
+    if layout == "v09" and resolved_dmp is None:
+        raise ContractError([f"Metax 0.9.x requires a taxonomy dump (--dmp-dir with nodes.dmp) for {db_target}"])
+    prefix = _metax_prefix(output)
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    if layout == "v09":
+        cmd = [
+            program,
+            "profile",
+            "--db",
+            str(db_target),
+            "--dmp-dir",
+            str(resolved_dmp),
+            "--in-seq",
+            str(fasta),
+            "--sequencer",
+            str(sequencer),
+            "--outprefix",
+            str(prefix),
+            "--threads",
+            str(threads),
+        ]
+    else:
+        cmd = [
+            program,
+            "profile",
+            "-d",
+            str(db_target),
+            *(["--dmp-dir", str(resolved_dmp)] if resolved_dmp is not None else []),
+            "-i",
+            str(fasta),
+            "-o",
+            str(prefix),
+            "-s",
+            str(sequencer),
+            "-t",
+            str(threads),
+            "--save-classification",
+            "--no-progress",
+        ]
+    completed = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if completed.returncode != 0:
+        raise ContractError([f"metax exited {completed.returncode}: {(completed.stderr or '').strip()}"])
+    for candidate in (Path(f"{prefix}.classify.txt.gz"), Path(f"{prefix}.classify.txt")):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    raise ContractError([f"metax wrote no classification output: {prefix}.classify.txt.gz"])
+
+
+def _colour_from_hits_weighted(
+    cfa: CfaGraph,
+    hits: Mapping[str, Mapping[int, float]],
+    *,
+    namespace: str,
+    operation: str = "merge",
+) -> CfaGraph:
     calls = {seq_id: sorted(values) for seq_id, values in hits.items()}
-    painted = colour_from_calls(cfa, calls, namespace="kraken2", operation=operation)
+    painted = colour_from_calls(cfa, calls, namespace=namespace, operation=operation)
     color_of = {
         row["value"]: int(row["color_id"])
         for row in painted.colors or []
-        if row.get("namespace") == "kraken2"
+        if row.get("namespace") == namespace
     }
     kept = [dict(row) for row in painted.color_weights or [] if int(row["color_id"]) not in set(color_of.values())]
     rows: list[dict[str, str]] = []
     node_share: dict[str, dict[int, float]] = {}
     for row in painted.nodes:
-        shares = hits.get(row["node_id"], {})
+        shares = dict(hits.get(row["node_id"], {}))
         node_share[row["node_id"]] = shares
         for tax_id in sorted(shares):
             if str(tax_id) in color_of:
@@ -260,3 +504,22 @@ def colour_from_kraken2_file_weighted(cfa: CfaGraph, path: Path, *, operation: s
 
     validate_cfa(painted)
     return painted
+
+
+def colour_from_kraken2_file_weighted(cfa: CfaGraph, path: Path, *, operation: str = "merge") -> CfaGraph:
+    """Paint ``kraken2`` colours and store each taxid's hitlist share as its weight.
+
+    Node weights are the hitlist shares. An edge gets the smaller of the two
+    endpoint shares for each taxid both endpoints carry.
+    """
+    return _colour_from_hits_weighted(cfa, parse_kraken2_hits(path), namespace="kraken2", operation=operation)
+
+
+def colour_from_metax_file_weighted(cfa: CfaGraph, path: Path, *, operation: str = "merge") -> CfaGraph:
+    """Paint ``metax`` colours and store each taxid's Metax share as its weight.
+
+    Node weights are the Metax per-read shares (1.0 when a format has no share
+    column). An edge gets the smaller of the two endpoint shares for each taxid
+    both endpoints carry.
+    """
+    return _colour_from_hits_weighted(cfa, parse_metax_hits(path), namespace="metax", operation=operation)

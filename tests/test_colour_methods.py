@@ -43,6 +43,7 @@ def test_registry_lists_migrated_colourings() -> None:
     assert listed["composition_kmeans"] == ("composition", True)
     assert listed["kraken2"] == ("kraken2", True)
     assert listed["kaiju"] == ("kaiju", True)
+    assert listed["metax"] == ("metax", True)
     assert listed["read_accession"] == ("accession", False)
 
 
@@ -779,3 +780,195 @@ def test_colour_edges_by_decaying_averaging_rejects_decaying_source_and_validate
         BuildContext(selected=("as_built", "edge_decaying"), decay=0.9, decay_iterations=2),
     )
     assert r_def.identity != r_dec.identity
+
+
+def test_metax_parsers_support_v2_gz_v1_and_samovar_tsv(tmp_path: Path) -> None:
+    import gzip
+    from metametro.contracts.classifiers import parse_metax_hits, parse_metax_output
+
+    # Metax v2 gzipped classify.txt.gz with multi-taxon shares and taxid 0.
+    v2_gz = tmp_path / "sample.classify.txt.gz"
+    v2_text = (
+        "#metax_classify\tversion=2.1.4\tdatabase_fingerprint=abc\tsequencer=Illumina\tpaired=false\n"
+        "#read_id\ttaxid\trank\ttaxids\tshares\n"
+        "a\t562\tspecies\t562;4932\t0.75000;0.25000\n"
+        "b\t0\tno rank\t0\t1\n"
+        "c\t9606\tspecies\t9606\t1\n"
+    )
+    v2_gz.write_bytes(gzip.compress(v2_text.encode("utf-8")))
+    hits = parse_metax_hits(v2_gz)
+    assert hits["a"] == {562: pytest.approx(0.75), 4932: pytest.approx(0.25)}
+    assert hits["b"] == {}
+    assert hits["c"] == {9606: pytest.approx(1.0)}
+    assert parse_metax_output(v2_gz) == {"a": [562, 4932], "b": [], "c": [9606]}
+
+    # Header-only Metax v2 file (no reads classified) yields empty dict.
+    header_only = tmp_path / "empty_hits.classify.txt"
+    header_only.write_text("#metax_classify\tversion=2.1.4\n#read_id\ttaxid\trank\ttaxids\tshares\n", encoding="utf-8")
+    assert parse_metax_hits(header_only) == {}
+
+    # SamovaR 2-column seq_id\ttaxid table with header and taxid 0.
+    samovar_tsv = tmp_path / "samovar_metax.tsv"
+    samovar_tsv.write_text("seq\ttaxID\na\t562\nb\t0\na\t4932\n", encoding="utf-8")
+    assert parse_metax_output(samovar_tsv) == {"a": [562, 4932], "b": []}
+
+    # Early Metax v0.80 format: read_name\ttaxon_name\ttaxid\trank\t...
+    v080 = tmp_path / "v080.classify.txt"
+    v080.write_text("a\tEscherichia coli\t562\tspecies\tEscherichia coli\nb\tunclassified\t0\tno rank\t\n", encoding="utf-8")
+    assert parse_metax_output(v080) == {"a": [562], "b": []}
+
+
+def test_metax_parser_rejects_malformed_inputs(tmp_path: Path) -> None:
+    from metametro.contracts.classifiers import parse_metax_hits
+
+    empty = tmp_path / "empty.txt"
+    empty.write_text("   \n", encoding="utf-8")
+    with pytest.raises(ContractError, match="empty Metax"):
+        parse_metax_hits(empty)
+
+    short = tmp_path / "short.txt"
+    short.write_text("only_one_col\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="fewer than 2 columns"):
+        parse_metax_hits(short)
+
+    mismatch = tmp_path / "mismatch.txt"
+    mismatch.write_text("a\t562\tspecies\t562;4932\t1.0\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="mismatched taxids and shares"):
+        parse_metax_hits(mismatch)
+
+    neg_share = tmp_path / "neg.txt"
+    neg_share.write_text("a\t562\tspecies\t562\t-0.5\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="non-finite or negative share"):
+        parse_metax_hits(neg_share)
+
+    bad_tax = tmp_path / "bad_tax.txt"
+    bad_tax.write_text("a\tnot_a_number\talso_bad\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="invalid taxid"):
+        parse_metax_hits(bad_tax)
+
+
+def test_metax_colouring_weighted_unweighted_and_cgt_roundtrip(tmp_path: Path) -> None:
+    from metametro.contracts.classifiers import colour_from_metax_file, colour_from_metax_file_weighted
+    from metametro.converters import cdbg_to_cgt, cfa_to_cdbg
+
+    metax_out = tmp_path / "nodes.classify.txt"
+    metax_out.write_text(
+        "#metax_classify\tversion=2.1.4\n"
+        "#read_id\ttaxid\trank\ttaxids\tshares\n"
+        "a\t562\tspecies\t562;4932\t0.80000;0.20000\n"
+        "b\t562\tspecies\t562\t0.50000\n",
+        encoding="utf-8",
+    )
+    plain = colour_from_metax_file(_tiny(), metax_out, operation="replace")
+    assert {r["namespace"] for r in plain.colors or []} == {"metax"}
+    assert {r["value"] for r in plain.colors or []} == {"562", "4932"}
+    assert plain.color_weights is None
+
+    weighted = colour_from_metax_file_weighted(_tiny(), metax_out, operation="replace")
+    color_of = {r["value"]: r["color_id"] for r in weighted.colors or [] if r["namespace"] == "metax"}
+    weights = {
+        (w["target_type"], w["target_id"], w["color_id"]): float(w["weight"])
+        for w in weighted.color_weights or []
+    }
+    assert weights[("node", "a", color_of["562"])] == pytest.approx(0.8)
+    assert weights[("node", "a", color_of["4932"])] == pytest.approx(0.2)
+    assert weights[("node", "b", color_of["562"])] == pytest.approx(0.5)
+    assert weights[("edge", "e", color_of["562"])] == pytest.approx(0.5)
+    assert ("edge", "e", color_of["4932"]) not in weights
+
+    # Downstream pipeline compatibility: CFA -> cDBG -> CGT and decaying.
+    cdbg = cfa_to_cdbg(weighted)
+    cgt = cdbg_to_cgt(cdbg)
+    assert cgt.num_nodes == len(cdbg.unitigs)
+    assert cgt.node_colors.shape[1] == 2
+    assert cgt.node_color_weights is not None
+    decayed = colour_decaying(plain, decay=0.5, iterations=2, threshold=0.2)
+    assert any(r["namespace"] == "decaying" for r in decayed.colors or [])
+
+
+def test_build_and_cli_with_metax_output(tmp_path: Path) -> None:
+    from metametro.bench.cli import main as benchbuild_main
+    from metametro.tables import read_yaml
+
+    probe = build("bubble_strain_2", outdir=tmp_path / "probe")
+    cfa = load_cfa(probe.outdir / "cfa")
+    node_ids = [row["node_id"] for row in cfa.nodes]
+    metax_file = tmp_path / "contigs.metax.classify.txt"
+    lines = ["#metax_classify\tversion=2.1.4", "#read_id\ttaxid\trank\ttaxids\tshares"]
+    for idx, nid in enumerate(node_ids):
+        tid = 562 if idx % 2 == 0 else 4932
+        lines.append(f"{nid}\t{tid}\tspecies\t{tid}\t1")
+    metax_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    outdir = tmp_path / "bench_metax"
+    rc = benchbuild_main(["bubble_strain_2", "--outdir", str(outdir), "--metax-output", str(metax_file)])
+    assert rc == 0
+    manifest = read_yaml(outdir / "manifest.yaml")
+    assert "metax" in manifest["colourings"]
+    loaded_cfa = load_cfa(outdir / "cfa")
+    assert "metax" in {row["namespace"] for row in loaded_cfa.colors or []}
+    loaded_cdbg = load_bench_cdbg(outdir, namespaces=namespaces_for(("metax",)))
+    assert {row["namespace"] for row in loaded_cdbg.colors or []} == {"metax"}
+    assert {row["value"] for row in loaded_cdbg.colors or []} == {"562", "4932"}
+
+
+def test_run_metax_validation_and_subprocess(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import gzip
+    import subprocess as sp
+    from metametro.contracts.classifiers import parse_metax_output, run_metax
+
+    fasta = tmp_path / "nodes.fna"
+    fasta.write_text(">a\nACGT\n", encoding="utf-8")
+    db = tmp_path / "metax_db"
+    db.mkdir()
+    (db / "metax_db.mxi").write_bytes(b"idx")
+    dmp = db / "taxdmp"
+    dmp.mkdir()
+    (dmp / "nodes.dmp").write_text("1\t|\t1\t|\tno rank\t|\n", encoding="utf-8")
+
+    monkeypatch.setattr("metametro.contracts.classifiers.shutil.which", lambda _name: None)
+    with pytest.raises(ContractError, match="metax is not on PATH"):
+        run_metax(fasta, db, tmp_path / "out")
+
+    monkeypatch.setattr("metametro.contracts.classifiers.shutil.which", lambda _name: "/usr/bin/metax")
+    with pytest.raises(ContractError, match="missing index files"):
+        run_metax(fasta, tmp_path / "no_db", tmp_path / "out")
+    with pytest.raises(ContractError, match="missing nodes.dmp"):
+        run_metax(fasta, db, tmp_path / "out", dmp_dir=tmp_path / "no_dmp")
+
+    seen_cmd: list[str] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmd[:] = list(cmd)
+        prefix = cmd[cmd.index("-o") + 1]
+        out_gz = Path(f"{prefix}.classify.txt.gz")
+        out_gz.write_bytes(gzip.compress(b"#metax_classify\tversion=2.1.4\n#read_id\ttaxid\trank\ttaxids\tshares\na\t562\tspecies\t562\t1\n"))
+        return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("metametro.contracts.classifiers.subprocess.run", fake_run)
+    result = run_metax(fasta, db, tmp_path / "out.classify.txt.gz")
+    assert result == tmp_path / "out.classify.txt.gz"
+    assert "--save-classification" in seen_cmd
+    assert "--dmp-dir" in seen_cmd and str(dmp) in seen_cmd
+
+
+    # Metax 0.9.x (SAMOVAR layout): metax_db.json -> --db / --in-seq / --outprefix -> .classify.txt
+    db09 = tmp_path / "metax_db_09"
+    db09.mkdir()
+    db09_json = db09 / "metax_db.json"
+    db09_json.write_text("{}\n", encoding="utf-8")
+
+    seen_09: list[list[str]] = []
+
+    def fake_run_09(cmd, check=False, capture_output=True, text=True):
+        seen_09.append(list(cmd))
+        prefix = cmd[cmd.index("--outprefix") + 1]
+        Path(f"{prefix}.classify.txt").write_text("read_id\ttaxid\na\t562\n", encoding="utf-8")
+        return sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("metametro.contracts.classifiers.subprocess.run", fake_run_09)
+    out09 = run_metax(fasta, db09, tmp_path / "out09.classify.txt", dmp_dir=dmp, threads=1)
+    assert out09.is_file()
+    assert parse_metax_output(out09) == {"a": [562]}
+    assert "--db" in seen_09[-1] and str(db09_json) in seen_09[-1]
+    assert "--in-seq" in seen_09[-1]

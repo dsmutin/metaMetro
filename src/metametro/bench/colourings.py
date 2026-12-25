@@ -14,8 +14,9 @@ Namespaces:
 - ``composition_kmeans`` → ``composition`` (k-means of the CGT node features)
 - ``kraken2`` → ``kraken2``
 - ``kaiju`` → ``kaiju``
+- ``metax`` → ``metax``
 - ``decaying`` → ``decaying`` (leaks the first of ``sample``, ``kraken2``,
-  ``kaiju``, ``composition`` on the graph; never gold)
+  ``kaiju``, ``metax``, ``composition`` on the graph; never gold)
 - ``read_accession`` → ``accession`` (explicit only; simulated accessions leak truth)
 """
 
@@ -30,8 +31,11 @@ from typing import Callable
 from metametro.contracts.classifiers import (
     colour_from_kaiju_file,
     colour_from_kraken2_file,
+    colour_from_metax_file,
+    metax_db_ready,
     run_kaiju,
     run_kraken2,
+    run_metax,
     write_node_fasta,
 )
 from metametro.bench.features import node_feature_matrix
@@ -53,8 +57,11 @@ class BuildContext:
     work_dir: Path | None = None
     kraken_db: Path | None = None
     kaiju_db: Path | None = None
+    metax_db: Path | None = None
+    metax_dmp_dir: Path | None = None
     kraken_output: Path | None = None
     kaiju_output: Path | None = None
+    metax_output: Path | None = None
     composition_k: int = 4
     composition_n_clusters: int = 8
     composition_seed: int = 0
@@ -85,6 +92,7 @@ NAMESPACES = {
     "composition_kmeans": "composition",
     "kraken2": "kraken2",
     "kaiju": "kaiju",
+    "metax": "metax",
     "decaying": "decaying",
     "read_accession": "accession",
     "coverage": "coverage",
@@ -265,6 +273,15 @@ def _kaiju_available(graph: CfaGraph, ctx: BuildContext) -> bool:
     return has_fmi and shutil_which("kaiju") is not None
 
 
+def _metax_available(graph: CfaGraph, ctx: BuildContext) -> bool:
+    if not graph.nodes:
+        return False
+    if ctx.metax_output is not None and Path(ctx.metax_output).is_file():
+        return True
+    db = ctx.metax_db
+    return db is not None and metax_db_ready(Path(db)) and shutil_which("metax") is not None
+
+
 def shutil_which(name: str) -> str | None:
     """Wrap ``shutil.which`` so tests can patch this module."""
     import shutil
@@ -294,6 +311,20 @@ def _kaiju(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
     fasta = write_node_fasta(graph, _work(ctx) / "classifier" / "nodes.fna")
     output = run_kaiju(fasta, Path(ctx.kaiju_db), _work(ctx) / "classifier" / "contigs.kaiju")
     return colour_from_kaiju_file(graph, output, operation=_operation(graph))
+
+
+def _metax(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    if ctx.metax_output is not None and Path(ctx.metax_output).is_file():
+        return colour_from_metax_file(graph, Path(ctx.metax_output), operation=_operation(graph))
+    assert ctx.metax_db is not None
+    fasta = write_node_fasta(graph, _work(ctx) / "classifier" / "nodes.fna")
+    output = run_metax(
+        fasta,
+        Path(ctx.metax_db),
+        _work(ctx) / "classifier" / "contigs.metax",
+        dmp_dir=Path(ctx.metax_dmp_dir) if ctx.metax_dmp_dir is not None else None,
+    )
+    return colour_from_metax_file(graph, output, operation=_operation(graph))
 
 
 def _accession(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
@@ -376,6 +407,8 @@ def _install_builtins() -> None:
         register("kraken2", _kraken2, available=_kraken_available, namespace="kraken2")
     if "kaiju" not in _REGISTRY:
         register("kaiju", _kaiju, available=_kaiju_available, namespace="kaiju")
+    if "metax" not in _REGISTRY:
+        register("metax", _metax, available=_metax_available, namespace="metax")
     if "read_accession" not in _REGISTRY:
         register(
             "read_accession",

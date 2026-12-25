@@ -41,6 +41,7 @@ DEFAULT_NAMESPACE_CLASSES: dict[str, str] = {
     "edge_decaying": "unrelated_set",
     "kraken2": "graph_linked",
     "kaiju": "graph_linked",
+    "metax": "graph_linked",
     "taxon": "graph_linked",
 }
 

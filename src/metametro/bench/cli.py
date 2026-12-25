@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kraken-output", type=Path, default=None, help="existing Kraken2 output for the graph nodes")
     parser.add_argument("--kaiju-db", type=Path, default=None, help="Kaiju database directory")
     parser.add_argument("--kaiju-output", type=Path, default=None, help="existing Kaiju output for the graph nodes")
+    parser.add_argument("--metax-db", type=Path, default=None, help="Metax database directory or metadata file")
+    parser.add_argument("--metax-dmp-dir", type=Path, default=None, help="NCBI taxonomy dump directory for Metax")
+    parser.add_argument("--metax-output", type=Path, default=None, help="existing Metax classification output for the graph nodes")
     parser.add_argument("--composition-k", type=int, default=None, help="k-mer size for composition_kmeans and CGT node features (default: 4)")
     parser.add_argument("--composition-n-clusters", type=int, default=None, help="number of clusters for composition_kmeans (default: 8)")
     parser.add_argument("--edge-colouring-mode", choices=("average", "intersection"), default=None, help="mode for edge_average and edge_decaying colourings (default: average)")
@@ -58,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
         "kraken_output": args.kraken_output,
         "kaiju_db": args.kaiju_db,
         "kaiju_output": args.kaiju_output,
+        "metax_db": args.metax_db,
+        "metax_dmp_dir": args.metax_dmp_dir,
+        "metax_output": args.metax_output,
         "composition_k": args.composition_k,
         "composition_n_clusters": args.composition_n_clusters,
         "edge_colouring_mode": args.edge_colouring_mode,

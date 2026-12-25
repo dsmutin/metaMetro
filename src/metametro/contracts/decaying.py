@@ -21,7 +21,7 @@ from metametro.errors import ContractError
 from metametro.formats.cfa.model import CfaGraph
 from metametro.formats.cfa.validator import parse_color_set
 
-DECAY_SOURCES = ("sample", "kraken2", "kaiju", "composition")
+DECAY_SOURCES = ("sample", "kraken2", "kaiju", "metax", "composition")
 """Default source layers for decaying, most preferred first."""
 
 _NEVER_SOURCE = frozenset({"decaying", "accession"})
