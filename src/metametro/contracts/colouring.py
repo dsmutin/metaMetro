@@ -488,6 +488,7 @@ NAMESPACE_POLICIES: dict[str, ColouringPolicy] = {
     "composition": DISCRETE_POLICY,
     "kraken2": CATEGORICAL_POLICY,
     "kaiju": CATEGORICAL_POLICY,
+    "metax": CATEGORICAL_POLICY,
     "decaying": CATEGORICAL_POLICY,
     "accession": CATEGORICAL_POLICY,
     "coverage": DISCRETE_POLICY,

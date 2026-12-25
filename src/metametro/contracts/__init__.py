@@ -16,8 +16,13 @@ from metametro.contracts.classifiers import (
     colour_from_calls,
     colour_from_kaiju_file,
     colour_from_kraken2_file,
+    colour_from_metax_file,
+    colour_from_metax_file_weighted,
     parse_kaiju_output,
     parse_kraken2_output,
+    parse_metax_hits,
+    parse_metax_output,
+    run_metax,
 )
 from metametro.contracts.colour_filter import filter_colours
 from metametro.contracts.colouring import (
@@ -51,6 +56,8 @@ __all__ = [
     "colour_from_calls",
     "colour_from_kaiju_file",
     "colour_from_kraken2_file",
+    "colour_from_metax_file",
+    "colour_from_metax_file_weighted",
     "combine_colors",
     "contigs_to_dbg",
     "dbg_from_sequences",
@@ -64,6 +71,9 @@ __all__ = [
     "paint_namespace",
     "parse_kaiju_output",
     "parse_kraken2_output",
+    "parse_metax_hits",
+    "parse_metax_output",
+    "run_metax",
     "read_fastq",
     "run_ds",
     "samovar_generate_command",

@@ -35,7 +35,7 @@ A colour is a set of integer ids defined in `colors.tsv` (`color_id`, `namespace
 
 `ColouringPolicy` declares the value kind of a namespace (`categorical`, `discrete`, `weighted`) and its split and merge rules. It does not describe the adapter classes in section 4.
 
-Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`, `kaiju`, `decaying`, `read_accession`, `coverage`, `entropy`, `edge_average`, `edge_decaying`.
+Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`, `kaiju`, `metax`, `decaying`, `read_accession`, `coverage`, `entropy`, `edge_average`, `edge_decaying`.
 
 ## 4. Adapter and colouring classes (#1278)
 
@@ -45,7 +45,7 @@ Registered colourings: `as_built`, `read_depth`, `composition_kmeans`, `kraken2`
 | --- | --- | --- | --- |
 | One colouring per node | Each node gets at most one colour in the namespace | `composition_kmeans`, `coverage`, `entropy` give one bin or cluster per node; `single` enforces "at most one" once declared | declared as `single` when the file says so |
 | Set of unrelated categorical colourings | A node gets any number of categories with no relation between them | `sample`, `accession`, and the set model used by every namespace today | declared as `unrelated_set` when the file says so |
-| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `taxon` values are taxids; parent/child links go in `color_relations.tsv` | relations stored when the file is written |
+| Set of categorical colourings linked as a graph | Categories are related, for example a taxonomy | `kraken2`, `kaiju`, `metax`, `taxon` values are taxids; parent/child links go in `color_relations.tsv` | relations stored when the file is written |
 | Dictionary | A node carries key → value entries | namespaces whose colour values are `key=value` | declared as `dictionary` when the file says so |
 | Other classes | Only if the biology needs them | — | **open** |
 
@@ -57,7 +57,7 @@ For the graph-linked class, #1354 adds a representation of relations between col
 
 - Colour sets exist in all three formats: `color_set` cells in CFA and CDBG, and membership masks `node_colors.npy` / `edge_colors.npy` in CGT.
 - A weight channel exists in CGT: optional `node_color_weights.npy` and `edge_color_weights.npy`, float32 scores on the same colour columns. CFA and CDBG store weights in the optional file `color_weights.tsv` (#1355), and `cdbg_to_cgt` copies them into the CGT channel.
-- `parse_kraken2_hits` keeps the hitlist k-mer counts, and `colour_from_kraken2_file_weighted` stores each taxid's share of the hitlist as its weight (#1355). The plain `colour_from_kraken2_file` still stores colours only. Kaiju stores no weight.
+- `parse_kraken2_hits` keeps the hitlist k-mer counts, and `colour_from_kraken2_file_weighted` stores each taxid's share of the hitlist as its weight (#1355). The plain `colour_from_kraken2_file` still stores colours only. `parse_metax_hits` and `colour_from_metax_file_weighted` do the same for Metax per-read `shares` (#1380), while plain `colour_from_metax_file` stores colours only. Kaiju stores no weight.
 
 Where weights live in CFA and CDBG so they reach CGT and downstream tools is #1355. #1355 stores them in the optional file `color_weights.tsv` (see `docs/formats.md`, "Colour weights") and carries them into the CGT weight arrays.
 
@@ -71,7 +71,7 @@ The exchange unit produced by MetaMetro is a **bench directory** (`manifest.yaml
 
 **Colour layers and leakage boundary:**
 
-- Downstream solvers read only **non-gold** colour namespaces (`sample`, `composition`, `kraken2`, `kaiju`, `coverage`, `entropy`, `decaying`, `edge_average`, `edge_decaying`, and any other non-gold layer present in `colors.tsv`), together with optional colour weights (`color_weights.tsv` → `node_color_weights.npy` / `edge_color_weights.npy`), colouring classes (`colouring_classes.tsv`), and colour relations (`color_relations.tsv`).
+- Downstream solvers read only **non-gold** colour namespaces (`sample`, `composition`, `kraken2`, `kaiju`, `metax`, `coverage`, `entropy`, `decaying`, `edge_average`, `edge_decaying`, and any other non-gold layer present in `colors.tsv`), together with optional colour weights (`color_weights.tsv` → `node_color_weights.npy` / `edge_color_weights.npy`), colouring classes (`colouring_classes.tsv`), and colour relations (`color_relations.tsv`).
 - Select layers through `load_bench_cdbg(bench_dir, namespaces=...)` or `load_bench_cgt(bench_dir, ...)`, or filter `load_cdbg` / `load_cgt` against `manifest.yaml` → `gold_namespaces` (`bench_gold_namespaces`).
 - **Gold namespaces** listed in `manifest.yaml` (`gold_namespaces`, such as `taxon`, `genome`, `accession`) are stripped from the graph into `ground_truth/` and are reserved for scoring (`benchscore` / evaluation), never solver input.
 

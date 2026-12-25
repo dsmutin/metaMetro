@@ -87,6 +87,7 @@ Mandatory pytest covers, for each format: a valid object, a missing field, a bad
 | NCBI `datasets` | Genome download for NCBI communities | `benchbuild` on a community without `--contract-only` |
 | Kraken2 | `kraken2` colouring | `run_kraken2`, or an existing output through `colour_from_kraken2_file` |
 | Kaiju | `kaiju` colouring | `run_kaiju`, or an existing output through `colour_from_kaiju_file` |
+| Metax | `metax` colouring | `run_metax`, or an existing output through `colour_from_metax_file` / `colour_from_metax_file_weighted` |
 | AMBER | Genome-binning score | `amber.py` through `amber_command` / `score_bins`; `AMBER_SRC` or `PATH` |
 | `Rscript` with `sf`, `sfnetworks`, `tidygraph` | `roxel` street graph | `Rscript -e` in `bench/data/universal/roxel.py` |
 | PyTorch Geometric | Contract 7 optional backend | `run_ds(..., backend="pyg")`; install with `environment-pyg.yml` |

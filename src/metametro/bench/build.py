@@ -42,12 +42,15 @@ class BuildResult:
 
 @dataclass(frozen=True)
 class ClassifierInputs:
-    """Kraken2/Kaiju paths and composition parameters given to ``build``. ``None`` means not given."""
+    """Kraken2/Kaiju/Metax paths and composition parameters given to ``build``. ``None`` means not given."""
 
     kraken_db: Path | None = None
     kraken_output: Path | None = None
     kaiju_db: Path | None = None
     kaiju_output: Path | None = None
+    metax_db: Path | None = None
+    metax_dmp_dir: Path | None = None
+    metax_output: Path | None = None
     composition_k: int | None = None
     composition_n_clusters: int | None = None
     edge_colouring_mode: str | None = None
@@ -60,6 +63,9 @@ class ClassifierInputs:
             ("kraken_output", self.kraken_output),
             ("kaiju_db", self.kaiju_db),
             ("kaiju_output", self.kaiju_output),
+            ("metax_db", self.metax_db),
+            ("metax_dmp_dir", self.metax_dmp_dir),
+            ("metax_output", self.metax_output),
         )
         return {name: Path(value) for name, value in paths if value is not None}
 
@@ -196,6 +202,9 @@ def build(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    metax_db: Path | None = None,
+    metax_dmp_dir: Path | None = None,
+    metax_output: Path | None = None,
     composition_k: int | None = None,
     composition_n_clusters: int | None = None,
     edge_colouring_mode: str | None = None,
@@ -219,6 +228,9 @@ def build(
         kraken_output,
         kaiju_db,
         kaiju_output,
+        metax_db,
+        metax_dmp_dir,
+        metax_output,
         composition_k,
         composition_n_clusters,
         edge_colouring_mode,
@@ -250,6 +262,9 @@ def build_all(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    metax_db: Path | None = None,
+    metax_dmp_dir: Path | None = None,
+    metax_output: Path | None = None,
     composition_k: int | None = None,
     composition_n_clusters: int | None = None,
     edge_colouring_mode: str | None = None,
@@ -313,6 +328,9 @@ def build_all(
                 kraken_output=kraken_output,
                 kaiju_db=kaiju_db,
                 kaiju_output=kaiju_output,
+                metax_db=metax_db,
+                metax_dmp_dir=metax_dmp_dir,
+                metax_output=metax_output,
                 composition_k=composition_k,
                 composition_n_clusters=composition_n_clusters,
                 edge_colouring_mode=edge_colouring_mode,
@@ -533,17 +551,25 @@ def _community_context(
     A path given to ``build`` wins over the one found under ``work/``.
     """
     work = destination / "work"
+    from metametro.contracts.classifiers import metax_db_ready
+
     kraken_db = work / "kraken_db"
     kaiju_db = work / "kaiju_db"
+    metax_db = work / "metax_db"
     kraken_out = work / "classifier" / "contigs.kraken"
     kaiju_out = work / "classifier" / "contigs.kaiju"
+    metax_out_gz = work / "classifier" / "contigs.metax.classify.txt.gz"
+    metax_out_txt = work / "classifier" / "contigs.metax.classify.txt"
+    metax_out = metax_out_gz if metax_out_gz.is_file() else (metax_out_txt if metax_out_txt.is_file() else None)
     return classifiers.context(
         colourings,
         work_dir=work,
         kraken_db=kraken_db if (kraken_db / "hash.k2d").is_file() else None,
         kaiju_db=kaiju_db if kaiju_db.is_dir() else None,
+        metax_db=metax_db if metax_db_ready(metax_db) else None,
         kraken_output=kraken_out if kraken_out.is_file() else None,
         kaiju_output=kaiju_out if kaiju_out.is_file() else None,
+        metax_output=metax_out,
     )
 
 

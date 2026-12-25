@@ -51,6 +51,7 @@ def test_each_namespace_policy_works_on_its_real_colour_values() -> None:
         "composition": (["cluster_0"], ["cluster_1"]),
         "kraken2": (["562"], ["562", "543"]),
         "kaiju": (["1280"], ["1280"]),
+        "metax": (["562"], ["562", "4932"]),
         "decaying": (["562"], ["1280"]),
         "accession": (["GCF_0001"], ["GCF_0002"]),
         "coverage": (["bin_0"], ["bin_2"]),
