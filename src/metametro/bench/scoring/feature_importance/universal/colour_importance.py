@@ -2,7 +2,8 @@
 
 Computes colour-level and namespace-level permutation importance separately for
 node errors and edge errors produced by any method evaluated on a MetaMetro
-benchmark. Truth tables live strictly under ``ground_truth/`` and are never
+benchmark. Truth tables live strictly under ``ground_truth/`` (or
+``scoring_truth/`` when ``gold.sha256`` seals ``ground_truth/``) and are never
 written into ``cfa/``, ``cdbg/``, or ``cgt/``.
 """
 
@@ -10,6 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -22,6 +26,9 @@ from metametro.formats.cgt.predictions import GraphPrediction
 from metametro.tables import read_tsv, write_tsv
 
 DEFAULT_EXCLUDED_NAMESPACES: tuple[str, ...] = ("accession", "read_accession")
+SENTINEL_LABELS: frozenset[str] = frozenset(
+    {"", "unclassified", "unlabelled", "unlabeled", "unknown", "none", "na"}
+)
 NODE_TRUTH_FILE = "node_truth.tsv"
 EDGE_TRUTH_FILE = "edge_truth.tsv"
 
@@ -37,6 +44,10 @@ class ColourImportanceReport:
     excluded_namespaces: tuple[str, ...]
     n_nodes: int
     n_edges: int
+
+
+def _is_sentinel(label: str) -> bool:
+    return str(label).strip().lower() in SENTINEL_LABELS
 
 
 def _default_truth_dir(outdir: Path, truth_dir: Path | None) -> Path:
@@ -60,12 +71,144 @@ def _resolve_truth_file(outdir: Path, filename: str, truth_dir: Path | None) -> 
     return root / "ground_truth" / filename
 
 
+def _bench_gold_namespaces(root: Path) -> set[str]:
+    """Return every gold namespace declared in ``ground_truth/`` plus global defaults."""
+    namespaces = set(GOLD_NAMESPACES)
+    if (root / "ground_truth").is_dir():
+        try:
+            all_gold = load_bench_gold_all(root)
+            namespaces.update(all_gold.keys())
+        except Exception:
+            pass
+    return namespaces
+
+
+def _unitig_alias_map(root: Path, cdbg) -> dict[str, str]:
+    """Map unitig_id, CFA member ids (``n*``), and original contig ids (``k21_*``) to ``unitig_id``."""
+    alias: dict[str, str] = {}
+    member_to_unitig: dict[str, str] = {}
+    for u in cdbg.unitigs:
+        alias[str(u.unitig_id)] = str(u.unitig_id)
+        for m in u.members:
+            ms = str(m)
+            alias.setdefault(ms, str(u.unitig_id))
+            member_to_unitig.setdefault(ms, str(u.unitig_id))
+    if (root / "cfa").is_dir():
+        try:
+            cfa = load_bench_cfa(root)
+            for node in cfa.nodes:
+                nid = str(node.node_id)
+                uid = member_to_unitig.get(nid)
+                if uid is None:
+                    continue
+                alias.setdefault(nid, uid)
+                for key in ("orig_id", "contig_id", "source_id", "fastg_id", "name"):
+                    val = node.features.get(key)
+                    if val is not None and str(val).strip():
+                        alias.setdefault(str(val).strip(), uid)
+        except Exception:
+            pass
+    return alias
+
+
+def _read_fasta_records(path: Path) -> list[tuple[str, str]]:
+    records: list[tuple[str, str]] = []
+    cur_id: str | None = None
+    chunks: list[str] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if cur_id is not None:
+                records.append((cur_id, "".join(chunks).upper()))
+            cur_id = line[1:].split()[0]
+            chunks = []
+        else:
+            chunks.append(line)
+    if cur_id is not None:
+        records.append((cur_id, "".join(chunks).upper()))
+    return records
+
+
+def _revcomp(seq: str) -> str:
+    return seq.translate(str.maketrans("ACGTNacgtn", "TGCANtgcan"))[::-1]
+
+
+def map_contigs_to_genomes(
+    unitigs_fna: Path, genome_fastas: Sequence[Path]
+) -> dict[str, str]:
+    """Map each contig/unitig in ``unitigs_fna`` to its best-matching genome stem.
+
+    Uses ``minimap2`` when on ``PATH`` (matching ``ncbi_pipeline._contig_species``),
+    falling back to exact/substring k-mer matching for small synthetic benches.
+    """
+    if not unitigs_fna.is_file() or not genome_fastas:
+        return {}
+    minimap = shutil.which("minimap2")
+    if minimap:
+        with tempfile.TemporaryDirectory() as td:
+            ref = Path(td) / "ref.fna"
+            parts: list[str] = []
+            for gf in sorted(genome_fastas):
+                seq = "".join(s for _, s in _read_fasta_records(gf))
+                if seq:
+                    parts.append(f">{gf.stem}\n{seq}\n")
+            ref.write_text("".join(parts), encoding="utf-8")
+            proc = subprocess.run(
+                [minimap, "-x", "asm20", str(ref), str(unitigs_fna)],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                best: dict[str, tuple[int, str]] = {}
+                for line in proc.stdout.splitlines():
+                    cols = line.split("\t")
+                    if len(cols) < 12:
+                        continue
+                    q, matches, t = cols[0], int(cols[9]), cols[5]
+                    prev = best.get(q)
+                    if prev is None or matches > prev[0]:
+                        best[q] = (matches, t)
+                if best:
+                    return {q: t for q, (_, t) in best.items()}
+
+    # Deterministic substring / 15-mer fallback for small synthetic benches without minimap2 hits.
+    ref_seqs = [(gf.stem, "".join(s for _, s in _read_fasta_records(gf))) for gf in sorted(genome_fastas)]
+    mapped: dict[str, str] = {}
+    for qid, qseq in _read_fasta_records(unitigs_fna):
+        if not qseq:
+            continue
+        rc = _revcomp(qseq)
+        k = min(15, len(qseq))
+        q_kmers = {qseq[i : i + k] for i in range(0, max(1, len(qseq) - k + 1), max(1, k // 2))}
+        rc_kmers = {rc[i : i + k] for i in range(0, max(1, len(rc) - k + 1), max(1, k // 2))}
+        best_stem = ""
+        best_score = 0
+        for stem, rseq in ref_seqs:
+            if qseq in rseq or rc in rseq:
+                best_stem = stem
+                best_score = len(qseq) + 1
+                break
+            score = sum(1 for km in q_kmers if km in rseq) + sum(1 for km in rc_kmers if km in rseq)
+            if score > best_score:
+                best_score = score
+                best_stem = stem
+        if best_stem and best_score > 0:
+            mapped[qid] = best_stem
+    return mapped
+
+
 def write_node_truth(outdir: Path, node_truth: Mapping[str, str], *, truth_dir: Path | None = None) -> Path:
     """Write ``node_truth.tsv`` with columns ``node_id``, ``truth_label``."""
     target_dir = _default_truth_dir(outdir, truth_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / NODE_TRUTH_FILE
-    rows = [{"node_id": str(nid), "truth_label": str(label)} for nid, label in sorted(node_truth.items())]
+    rows = [
+        {"node_id": str(nid), "truth_label": str(label)}
+        for nid, label in sorted(node_truth.items())
+        if not _is_sentinel(str(label))
+    ]
     write_tsv(path, ["node_id", "truth_label"], rows)
     return path
 
@@ -75,20 +218,28 @@ def write_edge_truth(outdir: Path, edge_truth: Mapping[str, int | bool], *, trut
     target_dir = _default_truth_dir(outdir, truth_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / EDGE_TRUTH_FILE
-    rows = [{"edge_id": str(eid), "same_truth": "1" if int(bool(val)) else "0"} for eid, val in sorted(edge_truth.items())]
+    rows = [
+        {"edge_id": str(eid), "same_truth": "1" if int(bool(val)) else "0"}
+        for eid, val in sorted(edge_truth.items())
+    ]
     write_tsv(path, ["edge_id", "same_truth"], rows)
     return path
 
 
 def load_node_truth(outdir: Path, *, truth_dir: Path | None = None) -> dict[str, str]:
-    """Read ``node_truth.tsv`` or raise ``ContractError`` when absent."""
+    """Read ``node_truth.tsv`` (filtering sentinel labels) or raise ``ContractError`` when absent."""
     path = _resolve_truth_file(outdir, NODE_TRUTH_FILE, truth_dir)
     if not path.is_file():
         raise ContractError([f"missing node truth file: {path}"])
     _, rows = read_tsv(path)
-    if not rows:
+    truth = {
+        str(r["node_id"]): str(r["truth_label"]).strip()
+        for r in rows
+        if not _is_sentinel(str(r.get("truth_label", "")))
+    }
+    if not truth:
         raise ContractError([f"empty node truth file: {path}"])
-    return {str(r["node_id"]): str(r["truth_label"]) for r in rows}
+    return truth
 
 
 def load_edge_truth(outdir: Path, *, truth_dir: Path | None = None) -> dict[str, int]:
@@ -102,66 +253,114 @@ def load_edge_truth(outdir: Path, *, truth_dir: Path | None = None) -> dict[str,
     return {str(r["edge_id"]): int(str(r["same_truth"]).strip()) for r in rows}
 
 
-def build_bench_truth_tables(outdir: Path, *, gold_namespace: str | None = None, truth_dir: Path | None = None) -> tuple[Path, Path]:
-    """Derive ``ground_truth/node_truth.tsv`` and ``ground_truth/edge_truth.tsv`` for a bench.
+def build_bench_truth_tables(
+    outdir: Path, *, gold_namespace: str | None = None, truth_dir: Path | None = None
+) -> tuple[Path, Path]:
+    """Derive ``node_truth.tsv`` and ``edge_truth.tsv`` for any MetaMetro bench.
 
-    For each CDBG unitig, its truth label is the sorted comma-joined gold label
-    set of its CFA members. For each CDBG link, ``same_truth`` is ``1`` iff
-    both incident unitigs share at least one gold label (and both are labelled),
-    otherwise ``0``. Raises ``ContractError`` if ``ground_truth/`` is missing.
+    Supports:
+    - Standard benches with ``ground_truth/<namespace>_nodes.tsv`` (including
+      ``taxon``, ``genome``, etc.), mapping CFA member IDs and original contig
+      IDs to CDBG ``unitig_id`` and filtering sentinel labels
+      (``unclassified``, ``unlabelled``, ``unknown``).
+    - Read-only benches without node-gold (e.g. ``synthetic_reads_2``,
+      ``bubble_reads_2``) by mapping ``cdbg/unitigs.fna`` against ``genomes/*.fna``.
     """
     root = Path(outdir)
     cdbg = load_bench_cdbg(root)
-    if gold_namespace is not None:
-        gold_obj = load_bench_gold(root, namespace=gold_namespace)
-    else:
-        all_gold = load_bench_gold_all(root)
-        if not all_gold:
-            raise ContractError([f"no gold labels found in {root / 'ground_truth'}"])
-        chosen_ns = "taxon" if "taxon" in all_gold else sorted(all_gold)[0]
-        gold_obj = all_gold[chosen_ns]
-    gold = gold_obj.nodes
-    if not gold:
-        raise ContractError([f"no gold labels found in {root / 'ground_truth'}"])
+    alias = _unitig_alias_map(root, cdbg)
 
-    node_truth: dict[str, str] = {}
-    unitig_label_sets: dict[str, set[str]] = {}
-    for unitig in cdbg.unitigs:
-        labels: set[str] = set()
-        for member in unitig.members:
-            val = gold.get(member)
-            if val:
-                if isinstance(val, (list, tuple, set)):
-                    labels.update(str(v) for v in val if str(v))
-                else:
-                    labels.add(str(val))
-        unitig_label_sets[unitig.unitig_id] = labels
-        node_truth[unitig.unitig_id] = ",".join(sorted(labels)) if labels else "unlabelled"
+    unitig_label_sets: dict[str, set[str]] = {u.unitig_id: set() for u in cdbg.unitigs}
+
+    gold_nodes: dict[str, tuple[str, ...]] = {}
+    if gold_namespace is not None:
+        gold_nodes = load_bench_gold(root, namespace=gold_namespace).nodes
+    elif (root / "ground_truth").is_dir():
+        all_gold = load_bench_gold_all(root)
+        if all_gold:
+            chosen_ns = "taxon" if "taxon" in all_gold else sorted(all_gold)[0]
+            gold_nodes = all_gold[chosen_ns].nodes
+
+    if gold_nodes:
+        for raw_id, raw_vals in gold_nodes.items():
+            uid = alias.get(str(raw_id))
+            if uid is None:
+                continue
+            vals = raw_vals if isinstance(raw_vals, (list, tuple, set)) else (raw_vals,)
+            for v in vals:
+                sv = str(v).strip()
+                if not _is_sentinel(sv):
+                    unitig_label_sets[uid].add(sv)
+    else:
+        genome_fastas = sorted((root / "genomes").glob("*.fna")) if (root / "genomes").is_dir() else []
+        unitigs_fna = root / "cdbg" / "unitigs.fna"
+        if genome_fastas and unitigs_fna.is_file():
+            mapped = map_contigs_to_genomes(unitigs_fna, genome_fastas)
+            for raw_id, genome_label in mapped.items():
+                uid = alias.get(str(raw_id), str(raw_id))
+                if uid in unitig_label_sets and not _is_sentinel(genome_label):
+                    unitig_label_sets[uid].add(genome_label)
+
+    node_truth: dict[str, str] = {
+        uid: ",".join(sorted(labels))
+        for uid, labels in unitig_label_sets.items()
+        if labels
+    }
+    if not node_truth:
+        raise ContractError([f"no labelled gold truth found in {root / 'ground_truth'}"])
 
     edge_truth: dict[str, int] = {}
     for link in cdbg.links:
         src_labels = unitig_label_sets.get(link.source, set())
         dst_labels = unitig_label_sets.get(link.target, set())
-        edge_truth[link.link_id] = 1 if (src_labels and dst_labels and bool(src_labels & dst_labels)) else 0
+        if not src_labels or not dst_labels:
+            continue
+        edge_truth[link.link_id] = 1 if bool(src_labels & dst_labels) else 0
 
-    return write_node_truth(root, node_truth, truth_dir=truth_dir), write_edge_truth(root, edge_truth, truth_dir=truth_dir)
+    return (
+        write_node_truth(root, node_truth, truth_dir=truth_dir),
+        write_edge_truth(root, edge_truth, truth_dir=truth_dir),
+    )
+
+
+def _infer_class_names(root: Path, node_truth: Mapping[str, str]) -> list[str]:
+    """Infer canonical class names when ``GraphPrediction`` omits ``node_class_names``."""
+    if (root / "ground_truth").is_dir():
+        try:
+            all_gold = load_bench_gold_all(root)
+            if all_gold:
+                chosen = "taxon" if "taxon" in all_gold else sorted(all_gold)[0]
+                vals = [str(v) for v in all_gold[chosen].values if not _is_sentinel(str(v))]
+                if vals:
+                    return sorted(vals)
+        except Exception:
+            pass
+    return sorted({v for v in node_truth.values() if not _is_sentinel(v)})
 
 
 def _normalize_predictions(
     predictions: Sequence[GraphPrediction] | Mapping[str, str | int],
     *,
     class_names: Sequence[str] | None = None,
+    alias: Mapping[str, str] | None = None,
+    fallback_classes: Sequence[str] | None = None,
 ) -> dict[str, str]:
+    names = list(class_names) if class_names is not None else (list(fallback_classes) if fallback_classes else None)
     if isinstance(predictions, Mapping):
-        return {str(k): str(v) for k, v in predictions.items()}
-    out: dict[str, str] = {}
+        out: dict[str, str] = {}
+        for k, v in predictions.items():
+            key = alias.get(str(k), str(k)) if alias else str(k)
+            out[key] = str(v)
+        return out
+    out = {}
     for item in predictions:
         if not isinstance(item, GraphPrediction):
             raise ContractError([f"expected GraphPrediction, got {type(item).__name__}"])
-        if class_names is not None and 0 <= item.predicted_class < len(class_names):
-            out[str(item.source_id)] = str(class_names[item.predicted_class])
+        key = alias.get(str(item.source_id), str(item.source_id)) if alias else str(item.source_id)
+        if names is not None and 0 <= item.predicted_class < len(names):
+            out[key] = str(names[item.predicted_class])
         else:
-            out[str(item.source_id)] = str(item.predicted_class)
+            out[key] = str(item.predicted_class)
     return out
 
 
@@ -225,9 +424,11 @@ def compute_colour_feature_importance(
 ) -> ColourImportanceReport:
     """Compute node-level and edge-level permutation importance over graph colourings.
 
-    Excludes ``GOLD_NAMESPACES`` and ``exclude_namespaces`` (by default
-    ``read_accession`` / ``accession``) from feature columns. Raises
-    ``ContractError`` when truth tables are missing or predictions are empty.
+    Excludes every bench-specific gold namespace discovered in ``ground_truth/``
+    (in addition to ``GOLD_NAMESPACES`` and ``exclude_namespaces``). Filters out
+    sentinel labels (``unclassified``, ``unlabelled``), maps CFA/MEGAHIT contig
+    IDs to CDBG ``unitig_id``, and infers class names when ``GraphPrediction``
+    items omit ``node_class_names``.
     """
     if node_predictions is None and edge_predictions is None:
         raise ContractError(["provide at least one of node_predictions or edge_predictions"])
@@ -235,11 +436,13 @@ def compute_colour_feature_importance(
         raise ContractError(["n_repeats must be >= 1"])
 
     root = Path(outdir)
+    bench_gold = _bench_gold_namespaces(root)
     if (root / "cfa").is_dir():
-        assert_no_target_leak(load_bench_cfa(root))
+        assert_no_target_leak(load_bench_cfa(root), gold_namespaces=bench_gold)
     cdbg = load_bench_cdbg(root)
+    alias = _unitig_alias_map(root, cdbg)
 
-    excluded = tuple(sorted(set(exclude_namespaces) | set(GOLD_NAMESPACES)))
+    excluded = tuple(sorted(set(exclude_namespaces) | bench_gold))
     excluded_set = set(excluded)
 
     color_info: dict[int, tuple[str, str]] = {}
@@ -263,8 +466,20 @@ def compute_colour_feature_importance(
     n_nodes = 0
     if node_predictions is not None:
         node_truth = load_node_truth(root)
-        pred_map = _normalize_predictions(node_predictions, class_names=node_class_names)
-        matched = [u for u in cdbg.unitigs if u.unitig_id in node_truth and u.unitig_id in pred_map]
+        inferred = _infer_class_names(root, node_truth) if node_class_names is None else None
+        pred_map = _normalize_predictions(
+            node_predictions,
+            class_names=node_class_names,
+            alias=alias,
+            fallback_classes=inferred,
+        )
+        matched = [
+            u
+            for u in cdbg.unitigs
+            if u.unitig_id in node_truth
+            and not _is_sentinel(node_truth[u.unitig_id])
+            and u.unitig_id in pred_map
+        ]
         if not matched:
             raise ContractError(["no overlapping unitig ids between node_predictions and node_truth.tsv"])
         n_nodes = len(matched)
