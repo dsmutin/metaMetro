@@ -227,3 +227,7 @@ Pass `--input <path>` (a FASTA genome directory, a reads directory, or a FASTQ f
 Non-breaking additions: optional metadata, optional features, annotation namespaces, and new backends that honour the same contract version.
 
 Breaking changes bump that contract's schema to `2.0` and ship a conversion. Package `VERSION` still moves on its own (feature → minor, fix → patch, release → major) and is not a substitute for `schema_version`.
+
+### Functional annotation colouring (`functional`, #303)
+
+`metametro.contracts.functional.colour_by_functional_annotation` compacts a CFA graph to CDBG unitigs, runs DIAMOND `blastx` (`--outfmt 6`) against a user-supplied protein database (e.g. UniRef90/Swiss-Prot) or reads a precomputed 12-column TSV (`BuildContext.functional_hits_tsv`), projects categorical hit labels back to CFA nodes via `cdbg.mapping` in the non-gold `functional` namespace, and stores numeric `functional_bitscore` and `functional_pident` in `nodes.tsv` (declared in `metadata.features`). Registered in `metametro.bench.colourings` strictly before `decaying`; `diamond` is discovered on `PATH` (not bundled in `environment.yml`) and marks the colouring unavailable when absent.
