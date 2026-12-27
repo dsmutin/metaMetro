@@ -2,7 +2,7 @@
 
 - **Code repository:** `/workspace/repos/metaMetro` (branch `feat/mm-30-tasks`, audited after R3 commits `4ae1236`, `e0dc4fc`, `8709353`)
 - **Wiki repository:** `/workspace/repos/metaMetro.wiki` (branch `feat/mm-30-tasks` @ `e7cd91b`)
-- **Live mandatory test collection:** `pytest -m mandatory --collect-only -q` = **449** tests (440 passed, 9 skipped; matches `README.md:112`, enforced by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`)
+- **Live mandatory test collection:** `pytest -m mandatory --collect-only -q` = **451** tests (442 passed, 9 skipped; matches `README.md:112`, enforced by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`)
 - **Previous audit reconciled:** 19-item gap list from 2026-09-26 (`/home/box/knowledge/metametro/replies/cami-readme-gaps.md`, audited against `d3cc7ac` / wiki `1796491`)
 
 ---
@@ -20,7 +20,7 @@
 | 5 | `README.md:85–89` | Runnable examples: `mock_pipeline`, `cgt_ml`, `cdbg_annotation`, `edit_proposal`, `cross_assembly` | All five `examples/*/run.py` files exist on disk and execute cleanly | **VERIFIED** |
 | 6 | `README.md:92` | `metametro` CLI (and `examples/toy/run.py`) runs Contracts 1–7 end-to-end and emits JSON with `status`, `ok`, `input_path`, `contracts`, `stages`, `ds_backend` | Implemented in `src/metametro/cli.py` (`a2c79f0`); `scripts/phage_baseline.py` and `docs/baseline-run.md` exist | **VERIFIED** |
 | 7 | `README.md:94–102` | `metametro benchbuild` (`--list`, `--list-colourings`, `--all`, `bubble_strain_2`, `phage_10`) and `metametro benchfetch phage_10` | CLI subcommands implemented in `src/metametro/bench/cli.py` and `src/metametro/bench/fetch_cli.py` | **VERIFIED** |
-| 8 | `README.md:108–112` | "The mandatory marker selects 415 tests." Three optional tests (PyG, BubbleBlower, NCBI phage fetch). AMBER runs via `metametro benchscore <bench_dir> --output <out_dir>` calling `amber.py` (`v2.0.17-beta`) | `pytest -m mandatory --collect-only -q` collects 415 tests (checked by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`); `src/metametro/bench/score_cli.py` (`bf271c3`) wires `score_bench_binning` -> `amber.score_bins` | **VERIFIED** |
+| 8 | `README.md:108–112` | "The mandatory marker selects 451 tests." Three optional tests (PyG, BubbleBlower, NCBI phage fetch). AMBER runs via `metametro benchscore <bench_dir> --output <out_dir>` calling `amber.py` (`v2.0.17-beta`) | `pytest -m mandatory --collect-only -q` collects 451 tests (checked by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`); `src/metametro/bench/score_cli.py` (`bf271c3`) wires `score_bench_binning` -> `amber.score_bins` | **VERIFIED** |
 
 ### B. `CONTRIBUTING.md`, Packaging, and CI Workflows
 
