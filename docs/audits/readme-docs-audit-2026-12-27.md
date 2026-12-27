@@ -2,7 +2,7 @@
 
 - **Code repository:** `/workspace/repos/metaMetro` (branch `feat/mm-30-tasks`, audited after R3 commits `4ae1236`, `e0dc4fc`, `8709353`)
 - **Wiki repository:** `/workspace/repos/metaMetro.wiki` (branch `feat/mm-30-tasks` @ `e7cd91b`)
-- **Live mandatory test collection:** `pytest -m mandatory --collect-only -q` = **415** tests (412 passed, 3 skipped; matches `README.md:112`, enforced by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`)
+- **Live mandatory test collection:** `pytest -m mandatory --collect-only -q` = **449** tests (440 passed, 9 skipped; matches `README.md:112`, enforced by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`)
 - **Previous audit reconciled:** 19-item gap list from 2026-09-26 (`/home/box/knowledge/metametro/replies/cami-readme-gaps.md`, audited against `d3cc7ac` / wiki `1796491`)
 
 ---
