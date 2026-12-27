@@ -1,0 +1,3 @@
+edge_id	source	target	orientation	overlap	color_set	evidence_span_count	supporting_contigs
+e1	n1	n2	++	0	3,4	1	ill_c1
+e2	n3	n4	++	0	5	0	

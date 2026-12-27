@@ -1,0 +1,46 @@
+schema_version: '1.0'
+graph_id: example_ont_base__augmented__ev_96f681fac003
+graph_type: repeat_graph
+k: 15
+features:
+  node:
+    color_set: color_set
+    evidence_cov_frac: float
+    evidence_identity: float
+    evidence_depth: float
+    evidence_contigs: str
+    origin: str
+    source_id: str
+  edge:
+    orientation: str
+    overlap: int
+    color_set: color_set
+    evidence_span_count: int
+    supporting_contigs: str
+    origin: str
+colour_operation: merge
+colour_target:
+- node
+- edge
+source:
+  contract: augment_cfa
+  contract_version: '1.0'
+  parent_graph_id: example_ont_base
+  base_graph_id: example_ont_base
+  evidence_graph_id: ev_96f681fac003
+  added_assemblies:
+  - graph_id: ev_96f681fac003
+    method: kmer_containment
+    tool_versions: {}
+    parameters: &id001
+      k: 15
+      min_aligned_len: 0
+      min_unaligned: 50
+      min_span_count: 1
+      max_confirm_gap: 50
+      max_direct_gap: 50
+  method: kmer_containment
+  tool_versions: {}
+  parameters: *id001
+  added_nodes: 1
+  added_edges: 1

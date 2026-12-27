@@ -1,0 +1,9 @@
+color_id	namespace	value
+0	evidence_support	high
+1	evidence_support	none
+2	evidence_group	group_1
+3	evidence_edge	confirmed
+4	evidence_edge	bridged
+5	assembly_source	both
+6	assembly_source	ont
+7	assembly_source	illumina

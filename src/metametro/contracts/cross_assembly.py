@@ -2,20 +2,25 @@
 
 This module implements:
 - ``#307``: :func:`parse_paf`, :func:`align_evidence`, :func:`node_coverage_intervals`,
-  :func:`evidence_chains`, :func:`unaligned_evidence_segments`.
-- ``#317``: :func:`colour_by_evidence_assembly` (Contract 4b: topology-preserving gradient
-  and merge-signal colouring in ``evidence_support``, ``evidence_group``, ``evidence_edge``).
+  :func:`evidence_chains`, :func:`secondary_alignments`, :func:`unaligned_evidence_segments`.
+- ``#317``: :func:`colour_by_evidence_assembly` and :func:`colour_by_evidence_assembly_with_bridges`
+  (Contract 4b: topology-preserving gradient, merge-signal colouring, gap-tolerant edge confirmation,
+  ``evidence_span_count``, and bridge candidates).
 - ``#302``: :func:`augment_cfa` (Contract 3a: topology-extending augmentation adding uncovered
-  evidence nodes and bridging edges with provenance in ``metadata["source"]``).
-- ``#204``: :func:`paint_assembly_source` (``assembly_source`` on nodes and edges) and
-  :func:`render_cross_assembly_dot` (Graphviz DOT visualization with origin + gradient).
-- ``#333``: :func:`colour_and_augment_by_assembly` (end-to-end orchestration).
+  evidence nodes, insert nodes for large gaps, overlap-verified bridging edges, FASTG/GFA evidence
+  edges, ``source_id``, ``supporting_contigs``, and full Contract 3a provenance in ``metadata["source"]``).
+- ``#204``: :func:`paint_assembly_source` (``assembly_source`` on nodes and edges reading ``color_set``)
+  and :func:`render_cross_assembly_dot` (Graphviz DOT visualization styled by ``assembly_source``).
+- ``#333``: :func:`colour_and_augment_by_assembly` (end-to-end orchestration returning both
+  coloured base and augmented graphs in :class:`CrossAssemblyResult`).
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import shutil
+import statistics
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,13 +29,39 @@ from typing import Any, Mapping, Sequence
 from metametro.contracts.assembly import _fasta_records
 from metametro.contracts.colouring import paint_namespace
 from metametro.errors import ContractError
+from metametro.formats.cfa.io import dump_cfa
 from metametro.formats.cfa.model import CfaGraph
+from metametro.formats.cfa.validator import parse_color_set
 
 _COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 
 
 def _revcomp(seq: str) -> str:
     return seq.translate(_COMPLEMENT)[::-1]
+
+
+def _rc_orientation(orient: str) -> str:
+    if len(orient) != 2 or orient[0] not in ("+", "-") or orient[1] not in ("+", "-"):
+        return orient
+    flip = {"+": "-", "-": "+"}
+    return f"{flip[orient[1]]}{flip[orient[0]]}"
+
+
+def _derive_evidence_graph_id(
+    evidence_seqs: Mapping[str, str],
+    evidence_graph: CfaGraph | None = None,
+) -> str:
+    if evidence_graph is not None:
+        gid = str(evidence_graph.metadata.get("graph_id") or "").strip()
+        if gid:
+            return gid
+    h = hashlib.sha256()
+    for ev_id in sorted(evidence_seqs):
+        h.update(ev_id.encode("utf-8"))
+        h.update(b"\t")
+        h.update(evidence_seqs[ev_id].upper().encode("utf-8"))
+        h.update(b"\n")
+    return f"ev_{h.hexdigest()[:12]}"
 
 
 @dataclass(frozen=True)
@@ -64,6 +95,7 @@ class ChainLink:
     identity: float
     gap_to_next: int | None
     transition_orientation: str | None
+    overlap_to_next: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,11 +109,35 @@ class UnalignedSegment:
 
 
 @dataclass(frozen=True)
+class BridgeCandidate:
+    """Candidate bridge between two base nodes supported by one or more evidence contigs."""
+
+    source: str
+    target: str
+    orientation: str
+    span_count: int
+    supporting_contigs: tuple[str, ...]
+    median_gap: int
+    gaps: tuple[int, ...]
+    evidence_intervals: tuple[tuple[str, int, int], ...]
+
+
+@dataclass(frozen=True)
 class AlignmentTable:
     """Deterministic collection of evidence-to-base alignments with provenance."""
 
     records: tuple[AlignmentRecord, ...]
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CrossAssemblyResult:
+    """End-to-end result carrying both topology-preserving coloured base and augmented CFA."""
+
+    coloured: CfaGraph
+    augmented: CfaGraph
+    bridges: tuple[BridgeCandidate, ...]
+    alignment: AlignmentTable
 
 
 def _merge_intervals(intervals: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
@@ -233,7 +289,6 @@ def _align_kmer_containment(
             if eff_k <= 0:
                 continue
             for strand, oriented in (("+", node_seq), ("-", _revcomp(node_seq))):
-                # Direct full-node containment inside evidence contig (common for Flye short nodes)
                 pos = ev_seq.find(oriented)
                 if pos != -1:
                     if node_len >= min_aligned_len:
@@ -254,7 +309,6 @@ def _align_kmer_containment(
                             )
                         )
                     continue
-                # Direct full-evidence containment inside a longer base node
                 pos_n = oriented.find(ev_seq)
                 if pos_n != -1:
                     if ev_len >= min_aligned_len:
@@ -277,7 +331,6 @@ def _align_kmer_containment(
                             )
                         )
                     continue
-                # Exact k-mer seed extension for partial overlaps
                 seed_index: dict[str, list[int]] = {}
                 for i in range(0, node_len - eff_k + 1):
                     seed_index.setdefault(oriented[i : i + eff_k], []).append(i)
@@ -435,30 +488,64 @@ def align_evidence(
     return AlignmentTable(records=table.records, metadata=meta)
 
 
-def node_coverage_intervals(table: AlignmentTable) -> dict[str, tuple[tuple[int, int], ...]]:
+def secondary_alignments(table: AlignmentTable) -> tuple[AlignmentRecord, ...]:
+    """Return secondary alignment records (``is_primary is False``) separately from primary chains (#307)."""
+    return tuple(rec for rec in table.records if not rec.is_primary)
+
+
+def node_coverage_intervals(
+    table: AlignmentTable,
+    *,
+    primary_only: bool = True,
+) -> dict[str, tuple[tuple[int, int], ...]]:
     """Return merged ``[tstart, tend)`` coverage intervals for each aligned base ``node_id``."""
     raw: dict[str, list[tuple[int, int]]] = {}
     for rec in table.records:
+        if primary_only and not rec.is_primary:
+            continue
         raw.setdefault(rec.node_id, []).append((rec.tstart, rec.tend))
     return {nid: _merge_intervals(ivs) for nid, ivs in sorted(raw.items())}
 
 
-def evidence_chains(table: AlignmentTable) -> dict[str, tuple[ChainLink, ...]]:
-    """Order each evidence contig's hits along ``qstart`` with inter-hit gaps and ``++/+-/-+/--`` orientations."""
+def evidence_chains(
+    table: AlignmentTable,
+    *,
+    include_secondary: bool = False,
+) -> dict[str, tuple[ChainLink, ...]]:
+    """Order each evidence contig's primary hits along ``qstart`` with signed gaps and ``++/+-/-+/--`` orientations.
+
+    Secondary hits (``is_primary=False``) are excluded by default so repeat hits never splice into
+    a contig traversal (#307 B1). Strictly nested query hits are dropped from the linear traversal,
+    while partially overlapping hits retain their negative ``gap_to_next`` and positive
+    ``overlap_to_next = -gap_to_next`` (#307 B2).
+    """
     grouped: dict[str, list[AlignmentRecord]] = {}
     for rec in table.records:
+        if not include_secondary and not rec.is_primary:
+            continue
         grouped.setdefault(rec.evidence_id, []).append(rec)
     chains: dict[str, tuple[ChainLink, ...]] = {}
     for ev_id in sorted(grouped):
-        ordered = sorted(grouped[ev_id], key=lambda r: (r.qstart, r.qend, r.node_id))
+        ordered_raw = sorted(
+            grouped[ev_id],
+            key=lambda r: (r.qstart, -(r.qend - r.qstart), r.qend, r.node_id),
+        )
+        ordered: list[AlignmentRecord] = []
+        for rec in ordered_raw:
+            if ordered and rec.qend <= ordered[-1].qend:
+                continue
+            ordered.append(rec)
+
         links: list[ChainLink] = []
         for idx, rec in enumerate(ordered):
             if idx + 1 < len(ordered):
                 nxt = ordered[idx + 1]
                 gap = nxt.qstart - rec.qend
+                overlap = max(0, -gap)
                 orient = f"{rec.strand}{nxt.strand}"
             else:
                 gap = None
+                overlap = 0
                 orient = None
             links.append(
                 ChainLink(
@@ -471,6 +558,7 @@ def evidence_chains(table: AlignmentTable) -> dict[str, tuple[ChainLink, ...]]:
                     identity=rec.identity,
                     gap_to_next=gap,
                     transition_orientation=orient,
+                    overlap_to_next=overlap,
                 )
             )
         chains[ev_id] = tuple(links)
@@ -482,11 +570,14 @@ def unaligned_evidence_segments(
     evidence: Path | Mapping[str, str],
     *,
     min_unaligned: int = 50,
+    primary_only: bool = True,
 ) -> tuple[UnalignedSegment, ...]:
     """Return uncovered evidence contig segments of length ``>= min_unaligned``."""
     ev_seqs = _load_evidence_sequences(evidence)
     covered: dict[str, list[tuple[int, int]]] = {}
     for rec in table.records:
+        if primary_only and not rec.is_primary:
+            continue
         covered.setdefault(rec.evidence_id, []).append((rec.qstart, rec.qend))
     out: list[UnalignedSegment] = []
     for ev_id in sorted(ev_seqs):
@@ -514,7 +605,66 @@ def _support_bin(cov_frac: float, thresholds: tuple[float, float] = (0.25, 0.75)
     return "high"
 
 
-def colour_by_evidence_assembly(
+def _parse_edge_overlap(erow: Mapping[str, Any]) -> int:
+    raw = erow.get("overlap", 0)
+    if raw is None or str(raw).strip() == "":
+        return 0
+    try:
+        return int(float(str(raw).strip()))
+    except ValueError:
+        return 0
+
+
+def bridge_candidates_from_chains(
+    base: CfaGraph,
+    alignment: AlignmentTable,
+) -> list[BridgeCandidate]:
+    """Extract candidate bridging transitions between base nodes lacking a compatible base edge (#317 B3)."""
+    existing_edges: set[tuple[str, str, str]] = set()
+    for erow in base.edges:
+        src = str(erow["source"])
+        dst = str(erow["target"])
+        orient = str(erow.get("orientation") or "++")
+        existing_edges.add((src, dst, orient))
+        existing_edges.add((dst, src, _rc_orientation(orient)))
+
+    chains = evidence_chains(alignment, include_secondary=False)
+    grouped: dict[tuple[str, str, str], list[tuple[str, int, int, int]]] = {}
+    for ev_id, chain in chains.items():
+        for idx in range(len(chain) - 1):
+            a = chain[idx]
+            b = chain[idx + 1]
+            if a.node_id == b.node_id or a.transition_orientation is None or a.gap_to_next is None:
+                continue
+            key = (a.node_id, b.node_id, a.transition_orientation)
+            if key in existing_edges:
+                continue
+            grouped.setdefault(key, []).append((ev_id, a.gap_to_next, a.qend, b.qstart))
+
+    candidates: list[BridgeCandidate] = []
+    for key in sorted(grouped):
+        src, dst, orient = key
+        obs = grouped[key]
+        contigs = tuple(sorted({ev_id for ev_id, _, _, _ in obs}))
+        gaps = tuple(gap for _, gap, _, _ in obs)
+        median_gap = int(round(statistics.median(gaps)))
+        intervals = tuple((ev_id, qend, qstart) for ev_id, _, qend, qstart in obs)
+        candidates.append(
+            BridgeCandidate(
+                source=src,
+                target=dst,
+                orientation=orient,
+                span_count=len(obs),
+                supporting_contigs=contigs,
+                median_gap=median_gap,
+                gaps=gaps,
+                evidence_intervals=intervals,
+            )
+        )
+    return candidates
+
+
+def colour_by_evidence_assembly_with_bridges(
     base: CfaGraph,
     evidence: Path | Mapping[str, str] | None = None,
     *,
@@ -523,8 +673,9 @@ def colour_by_evidence_assembly(
     params: Mapping[str, Any] | None = None,
     work_dir: Path | None = None,
     bin_thresholds: tuple[float, float] = (0.25, 0.75),
-) -> CfaGraph:
-    """Contract 4b (#317): colour ``base`` CFA by evidence-assembly gradient and merge signal.
+    max_confirm_gap: int = 50,
+) -> tuple[CfaGraph, list[BridgeCandidate]]:
+    """Contract 4b (#317): colour ``base`` CFA and return ``(coloured_graph, bridge_candidates)``.
 
     Preserves topology, node ids, edge ids, and sequences unchanged.
     """
@@ -533,12 +684,13 @@ def colour_by_evidence_assembly(
             raise ContractError(["colour_by_evidence_assembly requires alignment or evidence"])
         alignment = align_evidence(base, evidence, backend=backend, params=params, work_dir=work_dir)
 
-    intervals = node_coverage_intervals(alignment)
-    chains = evidence_chains(alignment)
+    intervals = node_coverage_intervals(alignment, primary_only=True)
+    chains = evidence_chains(alignment, include_secondary=False)
 
-    # Aggregate per-node continuous metrics
     node_records: dict[str, list[AlignmentRecord]] = {}
     for rec in alignment.records:
+        if not rec.is_primary:
+            continue
         node_records.setdefault(rec.node_id, []).append(rec)
 
     cov_fracs: dict[str, float] = {}
@@ -570,7 +722,6 @@ def colour_by_evidence_assembly(
         contigs_by_node[nid] = ev_ids
         support_labels[nid] = [_support_bin(cfrac, bin_thresholds)]
 
-    # Build merge-signal groups (connected components of base nodes chained by the same evidence contig)
     parent: dict[str, str] = {}
 
     def _find(x: str) -> str:
@@ -587,8 +738,8 @@ def colour_by_evidence_assembly(
             else:
                 parent[ra] = rb
 
-    confirmed_transitions: set[tuple[str, str, str]] = set()
-    for _ev_id, chain in chains.items():
+    transition_obs: dict[tuple[str, str, str], list[tuple[str, int]]] = {}
+    for ev_id, chain in chains.items():
         if len(chain) >= 2:
             for item in chain:
                 parent.setdefault(item.node_id, item.node_id)
@@ -596,8 +747,10 @@ def colour_by_evidence_assembly(
                 a = chain[idx]
                 b = chain[idx + 1]
                 _union(a.node_id, b.node_id)
-                if a.transition_orientation is not None:
-                    confirmed_transitions.add((a.node_id, b.node_id, a.transition_orientation))
+                if a.transition_orientation is not None and a.gap_to_next is not None:
+                    transition_obs.setdefault((a.node_id, b.node_id, a.transition_orientation), []).append(
+                        (ev_id, a.gap_to_next)
+                    )
 
     comp_members: dict[str, list[str]] = {}
     for nid in sorted(parent):
@@ -609,14 +762,23 @@ def colour_by_evidence_assembly(
         for nid in comp_members[root]:
             group_labels[nid] = [gname]
 
-    # Mark existing base edges confirmed by evidence chains
     edge_labels: dict[str, list[str]] = {}
+    edge_span_counts: dict[str, int] = {}
+    edge_supporting_contigs: dict[str, str] = {}
     for erow in base.edges:
         eid = str(erow["edge_id"])
         src = str(erow["source"])
         dst = str(erow["target"])
         orient = str(erow.get("orientation") or "++")
-        if (src, dst, orient) in confirmed_transitions:
+        ov = _parse_edge_overlap(erow)
+        obs = list(transition_obs.get((src, dst, orient), ()))
+        rc_key = (dst, src, _rc_orientation(orient))
+        if rc_key != (src, dst, orient):
+            obs.extend(transition_obs.get(rc_key, ()))
+        matching = [(ev_id, gap) for ev_id, gap in obs if abs(gap + ov) <= max_confirm_gap]
+        edge_span_counts[eid] = len(matching)
+        edge_supporting_contigs[eid] = ",".join(sorted({ev_id for ev_id, _ in matching}))
+        if matching:
             edge_labels[eid] = ["confirmed"]
 
     out = paint_namespace(base, namespace="evidence_support", node_values=support_labels)
@@ -635,15 +797,93 @@ def colour_by_evidence_assembly(
         row["evidence_depth"] = f"{depths[nid]:.3f}"
         row["evidence_contigs"] = contigs_by_node[nid]
 
+    for ecol in ("evidence_span_count", "supporting_contigs"):
+        if ecol not in out.edge_header:
+            out.edge_header.append(ecol)
+    for erow in out.edges:
+        eid = str(erow["edge_id"])
+        erow["evidence_span_count"] = str(edge_span_counts.get(eid, 0))
+        erow["supporting_contigs"] = edge_supporting_contigs.get(eid, "")
+
     features = dict(out.metadata.get("features") or {})
     node_feats = dict(features.get("node") or {})
     node_feats["evidence_cov_frac"] = "float"
     node_feats["evidence_identity"] = "float"
     node_feats["evidence_depth"] = "float"
     node_feats["evidence_contigs"] = "str"
+    edge_feats = dict(features.get("edge") or {})
+    edge_feats["evidence_span_count"] = "int"
+    edge_feats["supporting_contigs"] = "str"
     features["node"] = node_feats
+    features["edge"] = edge_feats
     out.metadata["features"] = features
-    return out
+
+    candidates = bridge_candidates_from_chains(base, alignment)
+    return out, candidates
+
+
+def colour_by_evidence_assembly(
+    base: CfaGraph,
+    evidence: Path | Mapping[str, str] | None = None,
+    *,
+    alignment: AlignmentTable | None = None,
+    backend: str = "minimap2",
+    params: Mapping[str, Any] | None = None,
+    work_dir: Path | None = None,
+    bin_thresholds: tuple[float, float] = (0.25, 0.75),
+    max_confirm_gap: int = 50,
+) -> CfaGraph:
+    """Contract 4b (#317): colour ``base`` CFA by evidence-assembly gradient and merge signal.
+
+    Preserves topology, node ids, edge ids, and sequences unchanged.
+    """
+    coloured, _candidates = colour_by_evidence_assembly_with_bridges(
+        base,
+        evidence,
+        alignment=alignment,
+        backend=backend,
+        params=params,
+        work_dir=work_dir,
+        bin_thresholds=bin_thresholds,
+        max_confirm_gap=max_confirm_gap,
+    )
+    return coloured
+
+
+def _verify_overlap_sequence(
+    seq_a: str,
+    strand_a: str,
+    seq_b: str,
+    strand_b: str,
+    overlap: int,
+    *,
+    src_id: str,
+    dst_id: str,
+    max_mismatch_rate: float = 0.0,
+) -> None:
+    """Verify sequence agreement on an overlapping bridge junction (#302 B2)."""
+    oriented_a = seq_a.upper() if strand_a == "+" else _revcomp(seq_a.upper())
+    oriented_b = seq_b.upper() if strand_b == "+" else _revcomp(seq_b.upper())
+    if overlap <= 0:
+        return
+    if overlap > len(oriented_a) or overlap > len(oriented_b):
+        raise ContractError(
+            [
+                f"Conflicting overlap ({overlap} bp) exceeds node length between "
+                f"{src_id}({strand_a}, {len(oriented_a)} bp) and {dst_id}({strand_b}, {len(oriented_b)} bp)"
+            ]
+        )
+    tail = oriented_a[-overlap:]
+    head = oriented_b[:overlap]
+    mismatches = sum(1 for ca, cb in zip(tail, head) if ca != cb)
+    rate = mismatches / overlap
+    if rate > max_mismatch_rate:
+        raise ContractError(
+            [
+                f"Conflicting overlap sequence ({overlap} bp, {mismatches} mismatches) between "
+                f"{src_id}({strand_a}) and {dst_id}({strand_b})"
+            ]
+        )
 
 
 def augment_cfa(
@@ -656,36 +896,52 @@ def augment_cfa(
     work_dir: Path | None = None,
     min_unaligned: int = 50,
     min_span_count: int = 1,
-    evidence_graph_id: str = "evidence_assembly",
+    max_confirm_gap: int = 50,
+    max_direct_gap: int = 50,
+    max_overlap_mismatch_rate: float = 0.0,
+    evidence_graph: CfaGraph | None = None,
+    evidence_graph_id: str | None = None,
 ) -> CfaGraph:
     """Contract 3a (#302): build a new CFA keeping all ``base`` elements intact plus evidence-only nodes and bridges."""
     ev_seqs = _load_evidence_sequences(evidence)
     if alignment is None:
         alignment = align_evidence(base, ev_seqs, backend=backend, params=params, work_dir=work_dir)
 
-    coloured_base = colour_by_evidence_assembly(base, ev_seqs, alignment=alignment)
+    coloured_base, candidates = colour_by_evidence_assembly_with_bridges(
+        base,
+        ev_seqs,
+        alignment=alignment,
+        max_confirm_gap=max_confirm_gap,
+    )
     out = copy.deepcopy(coloured_base)
 
-    # Ensure origin columns exist on nodes and edges
-    if "origin" not in out.node_header:
-        out.node_header.append("origin")
-    if "origin" not in out.edge_header:
-        out.edge_header.append("origin")
-    if "evidence_span_count" not in out.edge_header:
-        out.edge_header.append("evidence_span_count")
+    for ncol in ("origin", "source_id"):
+        if ncol not in out.node_header:
+            out.node_header.append(ncol)
+    for ecol in ("origin", "evidence_span_count", "supporting_contigs"):
+        if ecol not in out.edge_header:
+            out.edge_header.append(ecol)
+
     aug_features = dict(out.metadata.get("features") or {})
     aug_node_feats = dict(aug_features.get("node") or {})
     aug_node_feats["origin"] = "str"
+    aug_node_feats["source_id"] = "str"
     aug_edge_feats = dict(aug_features.get("edge") or {})
     aug_edge_feats["origin"] = "str"
     aug_edge_feats["evidence_span_count"] = "int"
+    aug_edge_feats["supporting_contigs"] = "str"
     aug_features["node"] = aug_node_feats
     aug_features["edge"] = aug_edge_feats
     out.metadata["features"] = aug_features
 
     for row in out.nodes:
-        cfrac = float(row.get("evidence_cov_frac", 0.0) or 0.0)
-        row["origin"] = "both" if cfrac > 0.0 else "base"
+        nid = str(row["node_id"])
+        existing_origin = str(row.get("origin") or "")
+        if existing_origin not in ("evidence",):
+            cfrac = float(row.get("evidence_cov_frac", 0.0) or 0.0)
+            row["origin"] = "both" if cfrac > 0.0 else "base"
+        if not str(row.get("source_id") or "").strip():
+            row["source_id"] = nid
 
     existing_edges: set[tuple[str, str, str]] = set()
     for erow in out.edges:
@@ -693,16 +949,160 @@ def augment_cfa(
         dst = str(erow["target"])
         orient = str(erow.get("orientation") or "++")
         existing_edges.add((src, dst, orient))
-        erow["origin"] = "base"
-        erow["evidence_span_count"] = "0"
+        existing_edges.add((dst, src, _rc_orientation(orient)))
+        if not str(erow.get("origin") or "").strip():
+            erow["origin"] = "base"
+        if str(erow.get("evidence_span_count") or "").strip() == "":
+            erow["evidence_span_count"] = "0"
+        if "supporting_contigs" not in erow or erow["supporting_contigs"] is None:
+            erow["supporting_contigs"] = ""
 
-    # Add evidence-only nodes from uncovered evidence segments
-    unaligned = unaligned_evidence_segments(alignment, ev_seqs, min_unaligned=min_unaligned)
     existing_node_ids = {str(r["node_id"]) for r in out.nodes}
+    existing_edge_ids = {str(r["edge_id"]) for r in out.edges}
     added_nodes = 0
+    added_edges = 0
+    bridged_edge_labels: dict[str, list[str]] = {}
+    used_insert_intervals: set[tuple[str, int, int]] = set()
+
+    def _next_edge_id(prefix: str, counter: int) -> tuple[str, int]:
+        while f"{prefix}{counter}" in existing_edge_ids:
+            counter += 1
+        eid = f"{prefix}{counter}"
+        existing_edge_ids.add(eid)
+        return eid, counter + 1
+
+    edge_counter = 1
+    for cand in candidates:
+        if cand.span_count < min_span_count:
+            continue
+        key = (cand.source, cand.target, cand.orientation)
+        if key in existing_edges:
+            continue
+        contigs_str = ",".join(cand.supporting_contigs)
+        if cand.median_gap < 0:
+            ov = -cand.median_gap
+            _verify_overlap_sequence(
+                out.sequences[cand.source],
+                cand.orientation[0],
+                out.sequences[cand.target],
+                cand.orientation[1],
+                ov,
+                src_id=cand.source,
+                dst_id=cand.target,
+                max_mismatch_rate=max_overlap_mismatch_rate,
+            )
+            eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
+            erow = {col: "" for col in out.edge_header}
+            erow["edge_id"] = eid
+            erow["source"] = cand.source
+            erow["target"] = cand.target
+            if "orientation" in erow:
+                erow["orientation"] = cand.orientation
+            if "overlap" in erow:
+                erow["overlap"] = str(ov)
+            erow["origin"] = "bridged"
+            erow["evidence_span_count"] = str(cand.span_count)
+            erow["supporting_contigs"] = contigs_str
+            out.edges.append(erow)
+            existing_edges.add(key)
+            existing_edges.add((cand.target, cand.source, _rc_orientation(cand.orientation)))
+            bridged_edge_labels[eid] = ["bridged"]
+            added_edges += 1
+        elif cand.median_gap > max_direct_gap:
+            chosen: tuple[str, int, int] | None = None
+            for ev_id, qend, qstart in sorted(cand.evidence_intervals):
+                if ev_id in ev_seqs and qstart > qend and qstart <= len(ev_seqs[ev_id]):
+                    chosen = (ev_id, qend, qstart)
+                    break
+            if chosen is not None:
+                ev_id, ins_start, ins_end = chosen
+                ins_seq = ev_seqs[ev_id][ins_start:ins_end]
+                ins_id = f"ev_insert_{ev_id}_{ins_start}_{ins_end}"
+                suffix = 1
+                while ins_id in existing_node_ids:
+                    ins_id = f"ev_insert_{ev_id}_{ins_start}_{ins_end}_{suffix}"
+                    suffix += 1
+                existing_node_ids.add(ins_id)
+                used_insert_intervals.add((ev_id, ins_start, ins_end))
+                out.sequences[ins_id] = ins_seq
+                ins_row = {col: "" for col in out.node_header}
+                ins_row["node_id"] = ins_id
+                if "length" in ins_row:
+                    ins_row["length"] = str(len(ins_seq))
+                ins_row["evidence_cov_frac"] = "1.000000"
+                ins_row["evidence_identity"] = "1.000000"
+                ins_row["evidence_depth"] = f"{float(cand.span_count):.3f}"
+                ins_row["evidence_contigs"] = contigs_str
+                ins_row["origin"] = "evidence"
+                ins_row["source_id"] = f"{ev_id}:{ins_start}-{ins_end}"
+                out.nodes.append(ins_row)
+                added_nodes += 1
+
+                for e_src, e_dst, e_orient in (
+                    (cand.source, ins_id, f"{cand.orientation[0]}+"),
+                    (ins_id, cand.target, f"+{cand.orientation[1]}"),
+                ):
+                    eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
+                    erow = {col: "" for col in out.edge_header}
+                    erow["edge_id"] = eid
+                    erow["source"] = e_src
+                    erow["target"] = e_dst
+                    if "orientation" in erow:
+                        erow["orientation"] = e_orient
+                    if "overlap" in erow:
+                        erow["overlap"] = "0"
+                    erow["origin"] = "bridged"
+                    erow["evidence_span_count"] = str(cand.span_count)
+                    erow["supporting_contigs"] = contigs_str
+                    out.edges.append(erow)
+                    existing_edges.add((e_src, e_dst, e_orient))
+                    existing_edges.add((e_dst, e_src, _rc_orientation(e_orient)))
+                    bridged_edge_labels[eid] = ["bridged"]
+                    added_edges += 1
+            else:
+                eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
+                erow = {col: "" for col in out.edge_header}
+                erow["edge_id"] = eid
+                erow["source"] = cand.source
+                erow["target"] = cand.target
+                if "orientation" in erow:
+                    erow["orientation"] = cand.orientation
+                if "overlap" in erow:
+                    erow["overlap"] = "0"
+                erow["origin"] = "bridged"
+                erow["evidence_span_count"] = str(cand.span_count)
+                erow["supporting_contigs"] = contigs_str
+                out.edges.append(erow)
+                existing_edges.add(key)
+                bridged_edge_labels[eid] = ["bridged"]
+                added_edges += 1
+        else:
+            eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
+            erow = {col: "" for col in out.edge_header}
+            erow["edge_id"] = eid
+            erow["source"] = cand.source
+            erow["target"] = cand.target
+            if "orientation" in erow:
+                erow["orientation"] = cand.orientation
+            if "overlap" in erow:
+                erow["overlap"] = "0"
+            erow["origin"] = "bridged"
+            erow["evidence_span_count"] = str(cand.span_count)
+            erow["supporting_contigs"] = contigs_str
+            out.edges.append(erow)
+            existing_edges.add(key)
+            existing_edges.add((cand.target, cand.source, _rc_orientation(cand.orientation)))
+            bridged_edge_labels[eid] = ["bridged"]
+            added_edges += 1
+
+    unaligned = unaligned_evidence_segments(alignment, ev_seqs, min_unaligned=min_unaligned, primary_only=True)
+    ev_contig_to_nodes: dict[str, list[str]] = {}
     for seg in unaligned:
+        if (seg.evidence_id, seg.start, seg.end) in used_insert_intervals:
+            continue
         new_id = f"ev_{seg.evidence_id}_{seg.start}_{seg.end}"
         if new_id in existing_node_ids:
+            ev_contig_to_nodes.setdefault(seg.evidence_id, []).append(new_id)
             continue
         existing_node_ids.add(new_id)
         out.sequences[new_id] = seg.sequence
@@ -715,67 +1115,91 @@ def augment_cfa(
         new_row["evidence_depth"] = "1.000"
         new_row["evidence_contigs"] = seg.evidence_id
         new_row["origin"] = "evidence"
+        if seg.start == 0 and seg.end == len(ev_seqs.get(seg.evidence_id, "")):
+            new_row["source_id"] = seg.evidence_id
+        else:
+            new_row["source_id"] = f"{seg.evidence_id}:{seg.start}-{seg.end}"
         out.nodes.append(new_row)
+        ev_contig_to_nodes.setdefault(seg.evidence_id, []).append(new_id)
         added_nodes += 1
 
-    # Count bridging transitions across evidence chains
-    chains = evidence_chains(alignment)
-    bridge_counts: dict[tuple[str, str, str], int] = {}
-    for _ev_id, chain in chains.items():
-        for idx in range(len(chain) - 1):
-            a = chain[idx]
-            b = chain[idx + 1]
-            if a.node_id == b.node_id or a.transition_orientation is None:
+    ambiguous_evidence_edges: list[str] = []
+    if evidence_graph is not None:
+        ev_node_alias: dict[str, list[str]] = {}
+        for erow_n in evidence_graph.nodes:
+            gnid = str(erow_n["node_id"])
+            gsid = str(erow_n.get("source_id") or "")
+            mapped = ev_contig_to_nodes.get(gnid) or (ev_contig_to_nodes.get(gsid) if gsid else None)
+            if mapped:
+                ev_node_alias[gnid] = mapped
+        ev_edge_counter = 1
+        for gerow in evidence_graph.edges:
+            gsrc = str(gerow["source"])
+            gdst = str(gerow["target"])
+            gorient = str(gerow.get("orientation") or "++")
+            src_matches = ev_node_alias.get(gsrc, [])
+            dst_matches = ev_node_alias.get(gdst, [])
+            if not src_matches or not dst_matches:
                 continue
-            key = (a.node_id, b.node_id, a.transition_orientation)
-            if key not in existing_edges:
-                bridge_counts[key] = bridge_counts.get(key, 0) + 1
-
-    existing_edge_ids = {str(r["edge_id"]) for r in out.edges}
-    bridged_edge_labels: dict[str, list[str]] = {}
-    added_edges = 0
-    for idx, (src, dst, orient) in enumerate(sorted(bridge_counts), start=1):
-        span = bridge_counts[(src, dst, orient)]
-        if span < min_span_count:
-            continue
-        eid = f"ev_bridge_{idx}"
-        while eid in existing_edge_ids:
-            idx += 1
-            eid = f"ev_bridge_{idx}"
-        existing_edge_ids.add(eid)
-        erow = {col: "" for col in out.edge_header}
-        erow["edge_id"] = eid
-        erow["source"] = src
-        erow["target"] = dst
-        if "orientation" in erow:
-            erow["orientation"] = orient
-        if "overlap" in erow:
-            erow["overlap"] = "0"
-        erow["origin"] = "bridged"
-        erow["evidence_span_count"] = str(span)
-        out.edges.append(erow)
-        bridged_edge_labels[eid] = ["bridged"]
-        added_edges += 1
+            if len(src_matches) > 1 or len(dst_matches) > 1:
+                ambiguous_evidence_edges.append(f"{gsrc}->{gdst}({gorient})")
+                continue
+            msrc, mdst = src_matches[0], dst_matches[0]
+            if (msrc, mdst, gorient) in existing_edges:
+                continue
+            eid, ev_edge_counter = _next_edge_id("ev_graph_", ev_edge_counter)
+            erow = {col: "" for col in out.edge_header}
+            erow["edge_id"] = eid
+            erow["source"] = msrc
+            erow["target"] = mdst
+            if "orientation" in erow:
+                erow["orientation"] = gorient
+            if "overlap" in erow:
+                erow["overlap"] = str(_parse_edge_overlap(gerow))
+            erow["origin"] = "evidence"
+            erow["evidence_span_count"] = "1"
+            erow["supporting_contigs"] = f"{gsrc},{gdst}"
+            out.edges.append(erow)
+            existing_edges.add((msrc, mdst, gorient))
+            existing_edges.add((mdst, msrc, _rc_orientation(gorient)))
+            added_edges += 1
 
     if bridged_edge_labels:
         out = paint_namespace(out, namespace="evidence_edge", node_values={}, edge_values=bridged_edge_labels)
 
     base_graph_id = str(base.metadata.get("graph_id", "base"))
-    out.metadata["graph_id"] = f"{base_graph_id}__augmented__{evidence_graph_id}"
-    out.metadata["source"] = {
-        "parent_graph_id": [base_graph_id, evidence_graph_id],
+    resolved_ev_gid = evidence_graph_id or _derive_evidence_graph_id(ev_seqs, evidence_graph)
+    out.metadata["graph_id"] = f"{base_graph_id}__augmented__{resolved_ev_gid}"
+    params_dict = {
+        **(alignment.metadata.get("parameters") or {}),
+        "min_unaligned": min_unaligned,
+        "min_span_count": min_span_count,
+        "max_confirm_gap": max_confirm_gap,
+        "max_direct_gap": max_direct_gap,
+    }
+    source_meta: dict[str, Any] = {
+        "contract": "augment_cfa",
+        "contract_version": "1.0",
+        "parent_graph_id": base_graph_id,
         "base_graph_id": base_graph_id,
-        "evidence_graph_id": evidence_graph_id,
+        "evidence_graph_id": resolved_ev_gid,
+        "added_assemblies": [
+            {
+                "graph_id": resolved_ev_gid,
+                "method": alignment.metadata.get("method", backend),
+                "tool_versions": alignment.metadata.get("tool_versions", {}),
+                "parameters": params_dict,
+            }
+        ],
         "method": alignment.metadata.get("method", backend),
         "tool_versions": alignment.metadata.get("tool_versions", {}),
-        "parameters": {
-            **(alignment.metadata.get("parameters") or {}),
-            "min_unaligned": min_unaligned,
-            "min_span_count": min_span_count,
-        },
+        "parameters": params_dict,
         "added_nodes": added_nodes,
         "added_edges": added_edges,
     }
+    if ambiguous_evidence_edges:
+        source_meta["ambiguous_evidence_edges"] = ambiguous_evidence_edges
+    out.metadata["source"] = source_meta
     return out
 
 
@@ -798,15 +1222,15 @@ def paint_assembly_source(
         else:
             node_values[nid] = [base_label]
 
+    confirmed_cids = {
+        int(c["color_id"])
+        for c in (graph.colors or [])
+        if c["namespace"] == "evidence_edge" and c["value"] == "confirmed"
+    }
     confirmed_eids = {
         str(erow["edge_id"])
         for erow in graph.edges
-        if any(
-            int(c["color_id"]) in [int(x) for x in str(erow.get("color_ids", "")).split(",") if x.strip()]
-            and c["namespace"] == "evidence_edge"
-            and c["value"] == "confirmed"
-            for c in (graph.colors or [])
-        )
+        if confirmed_cids.intersection(parse_color_set(str(erow.get("color_set", ""))))
     }
     edge_values: dict[str, list[str]] = {}
     for erow in graph.edges:
@@ -823,7 +1247,7 @@ def paint_assembly_source(
 
 
 def render_cross_assembly_dot(graph: CfaGraph) -> str:
-    """Render an augmented/coloured CFA as Graphviz DOT showing origin and ``evidence_cov_frac`` gradient (#204)."""
+    """Render an augmented/coloured CFA as Graphviz DOT styled by ``assembly_source`` and ``evidence_cov_frac`` (#204)."""
     palette = {"ont": "#4C78A8", "base": "#4C78A8", "illumina": "#F58518", "evidence": "#F58518", "both": "#54A24B"}
     cid_to_src = {
         int(c["color_id"]): str(c["value"])
@@ -833,19 +1257,27 @@ def render_cross_assembly_dot(graph: CfaGraph) -> str:
     lines = ["digraph cross_assembly {", '  node [shape=box, style=filled, fontname="Helvetica"];']
     for row in graph.nodes:
         nid = str(row["node_id"])
-        cids = [int(x) for x in str(row.get("color_ids", "")).split(",") if x.strip()]
+        cids = parse_color_set(str(row.get("color_set", "")))
         src = next((cid_to_src[c] for c in cids if c in cid_to_src), str(row.get("origin") or "base"))
         cfrac = float(row.get("evidence_cov_frac", 0.0) or 0.0)
         color = palette.get(src, "#999999")
         lines.append(
-            f'  "{nid}" [label="{nid}\n{src} ({cfrac:.2f})", fillcolor="{color}"];'
+            f'  "{nid}" [label="{nid}\\n{src} ({cfrac:.2f})", fillcolor="{color}"];'
         )
     for erow in graph.edges:
         src = str(erow["source"])
         dst = str(erow["target"])
+        cids = parse_color_set(str(erow.get("color_set", "")))
+        esrc = next((cid_to_src[c] for c in cids if c in cid_to_src), str(erow.get("origin") or "base"))
+        ecolor = palette.get(esrc, "#666666")
         origin = str(erow.get("origin") or "base")
-        style = "dashed" if origin == "bridged" else "solid"
-        lines.append(f'  "{src}" -> "{dst}" [label="{origin}", style={style}];')
+        if origin in ("bridged", "evidence") or esrc == "illumina":
+            style = "dashed"
+        elif esrc == "both":
+            style = "bold"
+        else:
+            style = "solid"
+        lines.append(f'  "{src}" -> "{dst}" [label="{esrc}", color="{ecolor}", style={style}];')
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -859,19 +1291,63 @@ def colour_and_augment_by_assembly(
     work_dir: Path | None = None,
     min_unaligned: int = 50,
     min_span_count: int = 1,
+    max_confirm_gap: int = 50,
+    max_direct_gap: int = 50,
+    max_overlap_mismatch_rate: float = 0.0,
     base_label: str = "ont",
     evidence_label: str = "illumina",
-    evidence_graph_id: str = "evidence_assembly",
-) -> CfaGraph:
-    """End-to-end orchestration (#333): align -> gradient colour -> augment -> paint ``assembly_source``."""
-    augmented = augment_cfa(
+    evidence_graph: CfaGraph | None = None,
+    evidence_graph_id: str | None = None,
+    output_dir: Path | None = None,
+    output_mode: str = "separate",
+) -> CrossAssemblyResult:
+    """End-to-end orchestration (#333): align -> gradient colour -> augment -> paint ``assembly_source``.
+
+    Returns :class:`CrossAssemblyResult` containing both the topology-preserving coloured base graph
+    and the augmented graph. When ``output_dir`` is given, writes CFA directories according to
+    ``output_mode`` (``"separate"`` writes ``coloured_cfa/`` and ``augmented_cfa/``; ``"replace"``
+    writes the augmented graph directly into ``output_dir``).
+    """
+    if output_mode not in ("separate", "replace"):
+        raise ContractError([f"output_mode must be 'separate' or 'replace', got {output_mode!r}"])
+    ev_seqs = _load_evidence_sequences(evidence)
+    alignment = align_evidence(base, ev_seqs, backend=backend, params=params, work_dir=work_dir)
+    coloured_raw, bridges = colour_by_evidence_assembly_with_bridges(
         base,
-        evidence,
+        ev_seqs,
+        alignment=alignment,
+        max_confirm_gap=max_confirm_gap,
+    )
+    coloured = paint_assembly_source(coloured_raw, base_label=base_label, evidence_label=evidence_label)
+    augmented_raw = augment_cfa(
+        base,
+        ev_seqs,
+        alignment=alignment,
         backend=backend,
         params=params,
         work_dir=work_dir,
         min_unaligned=min_unaligned,
         min_span_count=min_span_count,
+        max_confirm_gap=max_confirm_gap,
+        max_direct_gap=max_direct_gap,
+        max_overlap_mismatch_rate=max_overlap_mismatch_rate,
+        evidence_graph=evidence_graph,
         evidence_graph_id=evidence_graph_id,
     )
-    return paint_assembly_source(augmented, base_label=base_label, evidence_label=evidence_label)
+    augmented = paint_assembly_source(augmented_raw, base_label=base_label, evidence_label=evidence_label)
+
+    if output_dir is not None:
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        if output_mode == "separate":
+            dump_cfa(coloured, out_path / "coloured_cfa")
+            dump_cfa(augmented, out_path / "augmented_cfa")
+        else:
+            dump_cfa(augmented, out_path)
+
+    return CrossAssemblyResult(
+        coloured=coloured,
+        augmented=augmented,
+        bridges=tuple(bridges),
+        alignment=alignment,
+    )

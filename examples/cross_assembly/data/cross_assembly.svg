@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="240" viewBox="0 0 1020 240">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <text x="20" y="28" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#222">Cross-Assembly Origin (assembly_source)</text>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="12">
+    <rect x="20" y="42" width="14" height="14" fill="#4C78A8"/><text x="40" y="54" fill="#222">ont (base only)</text>
+    <rect x="160" y="42" width="14" height="14" fill="#54A24B"/><text x="180" y="54" fill="#222">both (shared / confirmed)</text>
+    <rect x="360" y="42" width="14" height="14" fill="#F58518"/><text x="380" y="54" fill="#222">illumina (evidence / bridged)</text>
+  </g>
+  <line x1="135" y1="140" x2="205" y2="140" stroke="#54A24B" stroke-width="3.5"/>
+  <text x="170" y="116" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#54A24B">both</text>
+  <line x1="495" y1="140" x2="565" y2="140" stroke="#4C78A8" stroke-width="2.2"/>
+  <text x="530" y="116" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#4C78A8">ont</text>
+  <line x1="315" y1="140" x2="385" y2="140" stroke="#F58518" stroke-width="2.2" stroke-dasharray="6,4"/>
+  <text x="350" y="116" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#F58518">illumina</text>
+  <rect x="25" y="114" width="110" height="52" rx="6" fill="#54A24B" stroke="#222" stroke-width="1.2"/>
+  <text x="80" y="136" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#fff">n1</text>
+  <text x="80" y="154" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#fff">both (1.00)</text>
+  <rect x="205" y="114" width="110" height="52" rx="6" fill="#54A24B" stroke="#222" stroke-width="1.2"/>
+  <text x="260" y="136" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#fff">n2</text>
+  <text x="260" y="154" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#fff">both (1.00)</text>
+  <rect x="385" y="114" width="110" height="52" rx="6" fill="#54A24B" stroke="#222" stroke-width="1.2"/>
+  <text x="440" y="136" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#fff">n3</text>
+  <text x="440" y="154" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#fff">both (1.00)</text>
+  <rect x="565" y="114" width="110" height="52" rx="6" fill="#4C78A8" stroke="#222" stroke-width="1.2"/>
+  <text x="620" y="136" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#fff">n4</text>
+  <text x="620" y="154" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#fff">ont (0.00)</text>
+  <rect x="745" y="114" width="110" height="52" rx="6" fill="#F58518" stroke="#222" stroke-width="1.2"/>
+  <text x="800" y="136" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#fff">ev_ill_c1_18..</text>
+  <text x="800" y="154" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="#fff">illumina (1.00)</text>
+</svg>

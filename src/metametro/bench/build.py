@@ -55,6 +55,8 @@ class ClassifierInputs:
     composition_n_clusters: int | None = None
     edge_colouring_mode: str | None = None
     edge_colouring_threshold: float | None = None
+    evidence_fasta: Path | None = None
+    evidence_paf: Path | None = None
 
     def given(self) -> dict[str, Path]:
         """Return the classifier paths that were given, by ``BuildContext`` field name."""
@@ -66,6 +68,8 @@ class ClassifierInputs:
             ("metax_db", self.metax_db),
             ("metax_dmp_dir", self.metax_dmp_dir),
             ("metax_output", self.metax_output),
+            ("evidence_fasta", self.evidence_fasta),
+            ("evidence_paf", self.evidence_paf),
         )
         return {name: Path(value) for name, value in paths if value is not None}
 
@@ -161,6 +165,19 @@ def check_ready(
             _collect_errors(lambda: _require_parent_fasta(spec, base), missing)
         return missing
     if spec.kind == "external":
+        if spec.name == "phage_species_5_hybrid":
+            from metametro.bench import genomes as genomes_module
+
+            base = Path(root) if root is not None else repo_root()
+            _collect_errors(
+                lambda: genomes_module.check_genomes(spec.name, base / "data" / "raw" / "genomes"),
+                missing,
+            )
+            _collect_errors(
+                lambda: require_programs(spec, ("samovar", "flye", "megahit", "megahit_toolkit", "minimap2")),
+                missing,
+            )
+            return missing
         if spec.name.startswith("phage_species_5"):
             from metametro.bench import genomes as genomes_module
             from metametro.bench.kraken_pin import kraken_pin
@@ -209,6 +226,8 @@ def build(
     composition_n_clusters: int | None = None,
     edge_colouring_mode: str | None = None,
     edge_colouring_threshold: float | None = None,
+    evidence_fasta: Path | None = None,
+    evidence_paf: Path | None = None,
 ) -> BuildResult:
     """Build ``name``.
 
@@ -235,6 +254,8 @@ def build(
         composition_n_clusters,
         edge_colouring_mode,
         edge_colouring_threshold,
+        evidence_fasta,
+        evidence_paf,
     )
     classifiers.check()
     destination = Path(outdir) if outdir is not None else default_outdir(spec, root=root)
@@ -269,6 +290,8 @@ def build_all(
     composition_n_clusters: int | None = None,
     edge_colouring_mode: str | None = None,
     edge_colouring_threshold: float | None = None,
+    evidence_fasta: Path | None = None,
+    evidence_paf: Path | None = None,
 ) -> list[BuildResult]:
     """Build every registered benchmark.
 
@@ -335,6 +358,8 @@ def build_all(
                 composition_n_clusters=composition_n_clusters,
                 edge_colouring_mode=edge_colouring_mode,
                 edge_colouring_threshold=edge_colouring_threshold,
+                evidence_fasta=evidence_fasta,
+                evidence_paf=evidence_paf,
             )
         )
     return results
@@ -646,6 +671,61 @@ def _external(
         )
         return BuildResult(
             spec=spec, outdir=destination, identity=digest, colourings=(), status="contract"
+        )
+    if spec.name == "phage_species_5_hybrid":
+        from metametro.bench.hybrid import run_phage_hybrid_assemblies, write_hybrid_ground_truth
+        from metametro.contracts.assembly import _fasta_records
+        from metametro.contracts.cross_assembly import colour_and_augment_by_assembly
+
+        genomes = repo_root() / "data" / "raw" / "genomes"
+        base_cfa, evidence_fa, truth_genomes = run_phage_hybrid_assemblies(
+            genomes_dir=genomes,
+            work_dir=destination / "work",
+            total_reads=spec.total_reads or 4000,
+            k=spec.k or 21,
+        )
+        ev_seqs = {name: seq.upper() for name, seq in _fasta_records(evidence_fa)}
+        cross_res = colour_and_augment_by_assembly(
+            base_cfa,
+            evidence_fa,
+            backend="minimap2",
+            work_dir=destination / "work",
+        )
+        ctx = classifiers.context(colourings, evidence_fasta=evidence_fa)
+
+        def write_hybrid_gt(outdir: Path) -> None:
+            write_hybrid_ground_truth(base_cfa, ev_seqs, truth_genomes, outdir)
+
+        made = materialize(
+            cross_res.coloured,
+            destination,
+            ctx,
+            gold_namespaces=spec.gold_namespaces,
+            before_identity=write_hybrid_gt,
+        )
+        # Emit augmented graph alongside coloured base ONT graph (#333 B2)
+        aug_ctx = classifiers.context(("as_built",))
+        materialize(
+            cross_res.augmented,
+            destination / "augmented",
+            aug_ctx,
+            gold_namespaces=spec.gold_namespaces,
+        )
+        _finish_manifest(
+            spec,
+            destination,
+            status="built",
+            identity=made.identity,
+            colourings=made.colourings,
+            colourings_requested=colourings,
+            requested=requested,
+        )
+        return BuildResult(
+            spec=spec,
+            outdir=destination,
+            identity=made.identity,
+            colourings=made.colourings,
+            status="built",
         )
     if spec.name.startswith("phage_species_5"):
         genomes = repo_root() / "data" / "raw" / "genomes"

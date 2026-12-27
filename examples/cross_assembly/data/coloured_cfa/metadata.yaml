@@ -1,0 +1,21 @@
+schema_version: '1.0'
+graph_id: example_ont_base
+graph_type: repeat_graph
+k: 15
+features:
+  node:
+    color_set: color_set
+    evidence_cov_frac: float
+    evidence_identity: float
+    evidence_depth: float
+    evidence_contigs: str
+  edge:
+    orientation: str
+    overlap: int
+    color_set: color_set
+    evidence_span_count: int
+    supporting_contigs: str
+colour_operation: merge
+colour_target:
+- node
+- edge

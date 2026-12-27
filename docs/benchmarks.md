@@ -202,6 +202,7 @@ Pinned NCBI communities and external contracts are in the same registry. `metame
 | `bacteria_strain_10` | half_strains | 10 of those pairs |
 | `phage_species_5` | phage_baseline | T1, T3, T4, T5, T7, 400 reads, k=21 |
 | `phage_species_5_x10` | phage_x10, phage_10 | same five phages, 4000 reads |
+| `phage_species_5_hybrid` | — | same five phages, dual `ont` SE (metaFlye, 4000 reads, base `graph_before_rr.gfa` fallback `assembly_graph.gfa`) + `illumina` PE (MEGAHIT, 4000 reads, `final.contigs.fa`), shared `ground_truth/` (`node_to_genome.tsv`, `contig_to_genome.tsv`), emits coloured base ONT graph and `augmented/` graph; requires `samovar`, `flye`, `megahit`, `megahit_toolkit`, `minimap2` |
 | `roxel` | roxel | sfnetworks street graph |
 | `spb_ground_transit` | spb transit | ORGP GTFS, 60 m stop merge; pass `--gtfs` |
 

@@ -33,8 +33,8 @@ Seven contracts, in order:
 
 1. **Genome → metagenome.** Slice reads in-process, or call Samovar `generate` (InSilicoSeq). Each read keeps a genome id.
 2. **Metagenome → graph.** Build a de Bruijn graph, or load an assembler graph (MEGAHIT intermediate FASTG, Flye GFA).
-3. **Graph → CFA.** Write the canonical directory (`metadata.yaml`, `nodes.fna`, `nodes.tsv`, `edges.tsv`).
-4. **Colouring.** Colour nodes and edges without changing topology. Registered methods include read depth, composition k-means, Kraken2, Kaiju, and decaying leakage. Colours are sets. The operations are `replace`, `merge`, `intersect`, and `subtract`. A tool selects namespaces from the ToCUMG instead of recolouring.
+3. **Graph → CFA.** Write the canonical directory (`metadata.yaml`, `nodes.fna`, `nodes.tsv`, `edges.tsv`). Contract **3a** (`augment_cfa`) augments a base CFA with evidence assemblies (uncovered segments, insert nodes, overlap-verified bridges, and `assembly_source` provenance).
+4. **Colouring.** Colour nodes and edges without changing topology. Registered methods include read depth, composition k-means, Kraken2, Kaiju, Metax, functional (DIAMOND), `evidence_assembly` (`evidence_support`, `evidence_group`, `evidence_edge`, `assembly_source`), and decaying leakage. Colours are sets. The operations are `replace`, `merge`, `intersect`, and `subtract`. A tool selects namespaces from the ToCUMG instead of recolouring.
 5. **CFA → CDBG.** Compact non-branching paths. Colours on a unitig are the union of its members. The mapping back to CFA nodes is mandatory.
 6. **CDBG → CGT.** Renumber unitigs to dense ids and store topology as CSR. Features, training labels, and colours stay in separate arrays. A feature registry names the columns. Incoming adjacency (CSC) is derived when needed and is not a second stored graph.
 7. **Analysis on CGT.** Train a graph convolution (NumPy by default, PyTorch Geometric when requested). Results carry `dense_id`, the CDBG unitig id, and the CFA node ids. The input tensor is not modified.
@@ -86,6 +86,7 @@ python examples/mock_pipeline/run.py
 python examples/cgt_ml/run.py
 python examples/cdbg_annotation/run.py
 python examples/edit_proposal/run.py
+python examples/cross_assembly/run.py
 ```
 
 `metametro` (and `examples/toy/run.py`) runs Contracts 1–7 end-to-end and emits JSON with `status`, `ok`, `input_path`, `contracts`, `stages`, and `ds_backend`. The external phage run (Samovar reads, MEGAHIT intermediate graph, colouring, CDBG, CGT, both GCN backends) is `scripts/phage_baseline.py`, recorded in [docs/baseline-run.md](docs/baseline-run.md).
@@ -108,7 +109,7 @@ pytest -m mandatory    # every commit
 pytest                 # mandatory and optional
 ```
 
-The mandatory marker selects 410 tests. Three further tests are marked optional: one runs when PyTorch Geometric is installed, one when a BubbleBlower checkout is beside the MetaMetro checkout, and one downloads the pinned phage genomes from NCBI. Genome-binning AMBER scores run via `metametro benchscore <bench_dir> --output <out_dir>` (writing `contig_f1`, `amber_f1`, `amber_ap`, and `amber_ar` to `metrics.tsv`) and call `amber.py` from [CAMI-challenge/AMBER](https://github.com/CAMI-challenge/AMBER) tag `v2.0.17-beta`. Set `AMBER_SRC` to that checkout.
+The mandatory marker selects 413 tests. Three further tests are marked optional: one runs when PyTorch Geometric is installed, one when a BubbleBlower checkout is beside the MetaMetro checkout, and one downloads the pinned phage genomes from NCBI. Genome-binning AMBER scores run via `metametro benchscore <bench_dir> --output <out_dir>` (writing `contig_f1`, `amber_f1`, `amber_ap`, and `amber_ar` to `metrics.tsv`) and call `amber.py` from [CAMI-challenge/AMBER](https://github.com/CAMI-challenge/AMBER) tag `v2.0.17-beta`. Set `AMBER_SRC` to that checkout.
 
 ## License
 
