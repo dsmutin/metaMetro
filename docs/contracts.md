@@ -116,6 +116,19 @@ Every colouring namespace declares a `ColouringPolicy(value_kind, split, merge_p
 - `split`: `copy` (categorical/discrete) or `proportional` (weighted only, via `apply_split`).
 - `merge_parallel` / `merge_adjacent`: pluggable merge strategy names resolved through `register_merge_strategy` / `get_merge_strategy` / `apply_merge` (built-in strategies cannot be overwritten or removed). Built-in defaults are `union` for categorical and discrete namespaces, and `sum` (parallel repeat instances) / `length_weighted_mean` (adjacent unitigs) for weighted namespaces; callers can register and pass custom strategies (for example Bayesian combiners).
 
+### Sub-contract 4b — colouring by another assembly (assembly-on-assembly evidence, #304)
+
+Colouring a base CFA by alignments from a second assembly (for example, mapping long-read metaFlye/metaMDBG contigs onto a short-read MEGAHIT CFA) is a sub-kind of Contract 4: **topology, node ids, edge ids, and sequences do not change** (contrast with Contract 3a `augment_cfa`, which may add bridging edges/nodes and emit a new CFA graph).
+
+- **Evidence namespaces & defaults:**
+  - Default continuous gradient: `evidence_cov_frac` (fraction of the base node covered by evidence alignments, in `[0, 1]`).
+  - Default discretization into `evidence_support`: `0.0` → `none`, `(0.0, 0.25)` → `low`, `[0.25, 0.75)` → `mid`, `[0.75, 1.0]` → `high`.
+  - `assembly_source` labels each base node/edge with the base label, evidence label, or `both`; `both` is assigned whenever a base element has non-zero evidence support (`evidence_cov_frac > 0` or confirmed edge alignment).
+  - `evidence_group` records the evidence contig/component group id; `evidence_edge` records direct edge alignment status (`confirmed` or `bridged`).
+- **Alignment with `#253` (`edge_colouring`, sub-contract 4a):** `evidence_edge` records direct alignment evidence on edges in its own namespace and is never overwritten by `edge_colouring` (`edge_average` / `edge_decaying`), which runs last in the colouring registry and derives `<source_namespace>:<value>` edge colours from non-gold vertex colour layers (including `evidence_support` / `assembly_source`).
+- **Transfer to CDBG and CGT:** continuous CFA node columns (`evidence_cov_frac`, `evidence_identity`, `evidence_depth`) transfer into the CDBG columnar annotation sidecar via `transfer_annotations` and `aggregate_annotations` using length-weighted `weighted_mean`. Into CGT, continuous gradients travel as `node_annotation` sidecar channels (preserving float32 precision), while discretized `evidence_support` / `evidence_edge` / `assembly_source` travel in `node_colors` / `edge_colors` (and optional `node_color_weights` / `edge_color_weights` in `[0, 1]` when a downstream model explicitly requests weighted colour channels).
+- **Non-leakage:** never reads `ground_truth/` or writes `GOLD_NAMESPACES`; passes `validate_cfa` and `assert_no_target_leak`.
+
 ### Sub-contract 4a — edge colouring from vertex colours (`edge_colouring` 1.0)
 
 `edge_colouring` is a sub-contract of Contract 4 (`metametro.contracts.edge_colouring`, #253): it derives CFA edge colour sets from incident non-gold vertex colour layers without changing node ids, edge ids, sequences, or topology.

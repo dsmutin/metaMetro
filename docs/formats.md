@@ -257,3 +257,24 @@ The new graph's `graph_id` differs from the parent. `metadata.edit_provenance` s
 ## Shared fixtures
 
 `mock_cfa()` is the bubble: 4 nodes, 5 edges, 2 samples, labels `genome_001`, `genome_002`, and `unclassified`, one multi-colour node (`n000002`), and two multi-colour edges (`e000002`, `e000005`). `chain_cfa()` is the compaction mock. `synthetic_genomes()` is the two-genome metagenome mock with a shared 16-mer and private flanks.
+
+## Assembly-on-assembly evidence columns and metadata (`augment_cfa` / #304)
+
+Both Contract 3a (`augment_cfa`, topology-extending) and Contract 4b (colouring by another assembly, topology-preserving) stay within CFA schema `1.0` and declare any continuous evidence columns in `metadata.features`:
+
+| Table | Column | Dtype | Unit / range | Meaning |
+| --- | --- | --- | --- | --- |
+| `nodes.tsv` | `evidence_cov_frac` | `float32` | `[0, 1]` fraction | Default continuous gradient: fraction of base node covered by evidence alignments |
+| `nodes.tsv` | `evidence_identity` | `float32` | `[0, 1]` fraction | Alignment sequence identity across covering evidence hits |
+| `nodes.tsv` | `evidence_depth` | `float32` | count `>= 0` | Number / depth of supporting evidence alignments |
+| `nodes.tsv` | `evidence_contigs` | `string` | comma-separated ids | Evidence contig/unitig ids aligned to the node |
+| `nodes.tsv` / `edges.tsv` | `origin` | `string` | `base` / `evidence` / `both` / `bridged` | Origin of the node or edge in an augmented CFA |
+
+Colour namespaces used for assembly-on-assembly evidence (non-gold; never collide with `GOLD_NAMESPACES`):
+
+- `evidence_support`: discretized from `evidence_cov_frac` (`0.0` → `none`, `(0.0, 0.25)` → `low`, `[0.25, 0.75)` → `mid`, `[0.75, 1.0]` → `high`).
+- `evidence_group`: evidence contig or connected-component group id.
+- `evidence_edge`: direct edge alignment status (`confirmed`, `bridged`), orthogonal to `#253` `edge_colouring` (`edge_average`, `edge_decaying`).
+- `assembly_source`: source assembly label (`base` label, `evidence` label, or `both` when a base element has non-zero evidence support).
+
+Provenance in `metadata.json` (`metadata.source` / top-level provenance): records `parent_graph_id` for both assemblies (`base_graph_id` and `evidence_graph_id` / `added_assemblies`), alignment `method`, `tool_versions`, and `parameters` (bin thresholds and aligner flags). Continuous node columns propagate to CDBG via `transfer_annotations` / `aggregate_annotations(..., method="weighted_mean")` and enter CGT via the `node_annotation` sidecar (with optional `[0, 1]` `node_color_weights` / `edge_color_weights` when requested).
