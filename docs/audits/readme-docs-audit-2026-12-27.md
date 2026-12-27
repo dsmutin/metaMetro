@@ -14,13 +14,13 @@
 | # | Location | Claim | Live Code / Disk Evidence | Verdict |
 | --- | --- | --- | --- | --- |
 | 1 | `README.md:10–28` | Three canonical formats: CFA, CDBG, CGT | Implemented in `src/metametro/formats/{cfa,cdbg,cgt}/` with schema 1.0 validators and `schema.yaml` files | **VERIFIED** |
-| 2 | `README.md:32–40` | "Seven contracts, in order" (Contracts 1–7); colouring lists read depth, composition k-means, Kraken2, Kaiju, Metax, functional (DIAMOND), `evidence_assembly`, decaying leakage, and set ops `replace`/`merge`/`intersect`/`subtract` | `CONTRACTS` in `src/metametro/contracts/`, `listed_colourings()` in `src/metametro/bench/colourings.py:144` (14 methods), set ops in `src/metametro/contracts/colouring.py`. *(Note: sub-contracts `3a`, `4a`, `4b` are documented in `docs/contracts.md:63,119,132`, not claimed in `README.md:32`.)* | **VERIFIED** |
+| 2 | `README.md:32–40` | "Seven contracts, in order" (Contracts 1–7); colouring lists read depth, composition k-means, Kraken2, Kaiju, Metax, functional (DIAMOND), `evidence_assembly`, decaying leakage, and set ops `replace`/`merge`/`intersect`/`subtract` | `CONTRACTS` in `src/metametro/contracts/`, `listed_colourings()` in `src/metametro/bench/colourings.py:144` (14 methods), set ops in `src/metametro/contracts/colouring.py`. *(Note: sub-contracts `3a`, `4a`, `4b` are documented in `docs/contracts.md:63,119,132`, not claimed in `README.md:32`; `README.md:36` explicitly describes Contract 3a (`augment_cfa`).)* | **VERIFIED** |
 | 3 | `README.md:69` | "`environment.yml` sets `PYTHONPATH=src` and pins every Python dependency." | `environment.yml` sets `PYTHONPATH: src` and pins Python/NumPy/PyYAML/pytest versions; scope is accurately narrowed to Python dependencies | **VERIFIED** |
 | 4 | `README.md:71` | External tools list (unpinned): MEGAHIT (`megahit_toolkit`), Flye, Kraken2, Kaiju, minimap2, NCBI `datasets`, Samovar, AMBER (`v2.0.17-beta`), `Rscript` (`sf`, `sfnetworks`, `tidygraph`) | **DIAMOND** (used by `functional` colouring, #303) and **Metax** (used by `metax` colouring) are omitted from this list | **GAP** |
 | 5 | `README.md:85–89` | Runnable examples: `mock_pipeline`, `cgt_ml`, `cdbg_annotation`, `edit_proposal`, `cross_assembly` | All five `examples/*/run.py` files exist on disk and execute cleanly | **VERIFIED** |
 | 6 | `README.md:92` | `metametro` CLI (and `examples/toy/run.py`) runs Contracts 1–7 end-to-end and emits JSON with `status`, `ok`, `input_path`, `contracts`, `stages`, `ds_backend` | Implemented in `src/metametro/cli.py` (`a2c79f0`); `scripts/phage_baseline.py` and `docs/baseline-run.md` exist | **VERIFIED** |
 | 7 | `README.md:94–102` | `metametro benchbuild` (`--list`, `--list-colourings`, `--all`, `bubble_strain_2`, `phage_10`) and `metametro benchfetch phage_10` | CLI subcommands implemented in `src/metametro/bench/cli.py` and `src/metametro/bench/fetch_cli.py` | **VERIFIED** |
-| 8 | "Pins every dependency" — external CLI tools unpinned | **PARTIAL** | Code `d92182f` narrowed `README.md:69` to "pins every Python dependency"; external CLI tools listed at `README.md:71` remain unpinned |
+| 8 | `README.md:108–112` | "The mandatory marker selects 415 tests." Three optional tests (PyG, BubbleBlower, NCBI phage fetch). AMBER runs via `metametro benchscore <bench_dir> --output <out_dir>` calling `amber.py` (`v2.0.17-beta`) | `pytest -m mandatory --collect-only -q` collects 415 tests (checked by `tests/test_version.py:21` `test_readme_mandatory_count_matches_collection`); `src/metametro/bench/score_cli.py` (`bf271c3`) wires `score_bench_binning` -> `amber.score_bins` | **VERIFIED** |
 
 ### B. `CONTRIBUTING.md`, Packaging, and CI Workflows
 
@@ -37,11 +37,11 @@
 | --- | --- | --- | --- | --- |
 | 13 | `docs/formats.md:1–261` | Documents CFA (including colour weights and colouring classes), CDBG (schema 1.0 compaction, annotation sidecar), CGT, edit proposals, PyG adapter, shared fixtures, and `augment_cfa` (#304) | Matches `src/metametro/formats/{cfa,cdbg,cgt}/`, `contracts/color_weights.py`, `contracts/colouring_classes.py`, `contracts/cross_assembly.py` | **VERIFIED** |
 | 14 | `docs/contracts.md:1–231` | Documents Contracts 1–7, sub-contracts `3a` (`:63`), `4b` (`:119`), `4a` (`:132`), repeat unrolling (`duplicate_unitig`, `merge_parallel`, `:154`), colour filter, edit proposals, end-to-end CLI (`:209`), and functional colouring (`#303`, `:231`) | All referenced functions and contracts exist in `src/metametro/contracts/` and `src/metametro/converters/` | **VERIFIED** |
-| 15 | `node/edge_color_weights` channel only mentioned in passing in wiki | **CLOSED** | Wiki `6f0f852` / `5c2dc35`: documented colour weight channel in wiki `Formats.md` and `Colouring.md` |
-| 16 | `docs/implementation.md:78–97` | External tools table (`:78–95`) lists Samovar, MEGAHIT, `megahit_toolkit`, Flye, minimap2, NCBI `datasets`, Kraken2, Kaiju, Metax (`:90`), AMBER, `Rscript`, PyG; line 97 states `cite/tools.bib` has no entry for Flye | **Two gaps:** (1) **DIAMOND** is missing from the External tools table; (2) line 97 is stale on **Flye** (`@article{kolmogorov2020metaflye}` is now in `cite/tools.bib:69`) | **GAP** |
-| 17 | Incomplete Contract 7 metadata in wiki | **CLOSED** | Wiki `ed42900`: added complete Contract 7 metadata fields |
+| 15 | `docs/implementation.md:47–76` | Module map for Contracts 1–7, explicit non-goals, and test suite overview | Matches `src/metametro/` and `tests/` | **VERIFIED** |
+| 16 | `docs/implementation.md:78–95` | External tools table (`:78–95`) lists Samovar, MEGAHIT, `megahit_toolkit`, Flye, minimap2, NCBI `datasets`, Kraken2, Kaiju, Metax (`:90`), AMBER, `Rscript`, PyG; line 95 states `cite/tools.bib` has no entry for Flye | **Two gaps:** (1) **DIAMOND** is missing from the External tools table; (2) line 95 is stale on **Flye** (`@article{kolmogorov2020metaflye}` is now in `cite/tools.bib:69`) | **GAP** |
+| 17 | `docs/manifest.md:1–110` | Draft architecture manifest covering colourings, adapter/colouring classes (`#1278`/`#1354`), persistent colour structure, and Dec 14 2026 decisions | Explicitly marked "(draft)" / "proposal for review"; `colouring_classes.tsv` implementation matches `src/metametro/contracts/colouring_classes.py` | **VERIFIED** |
 | 18 | `docs/benchmarks.md:46–56` | Registered colourings table | Omits `metax`, `functional`, and `evidence_assembly`; `decaying` (`:51`) does not mention `metax` | **GAP** |
-| 19 | Wiki `Colouring.md` lost edge-orientation rule and T-phage chain numbers | **CLOSED** | Wiki `db8eb0f` restored edge-orientation rule; `cb52f67` restored T-phage chain numbers (`c19c311` added cross-link) |
+| 19 | `docs/benchmarks.md:188–209` | Pinned community benchmark catalog including `eukaryota_family_25` (`euk25`, 20000000 reads), `4domain_family_100` (`high100`), `3domain_genus_75` (`low75`), `bacteria_species_20_heldout` (`heldout_genera`), `phage_species_5_hybrid` | Matches `src/metametro/bench/data/universal/catalog.py` (after `4ae1236` fixed `eukaryota_family_25` to `20000000 reads`) | **VERIFIED** |
 | 20 | `docs/benchmarks.md:295` | Feature importance (`#198`) truth tables (`ground_truth/` or `scoring_truth/`), gold/sentinel exclusion, contig aliases, read-bench mapping, CGT class-name inference | Matches `src/metametro/bench/scoring/feature_importance/universal/colour_importance.py` (updated in `8709353`) | **VERIFIED** |
 | 21 | `cite/tools.bib:1–78` | BibTeX citations for external tools | Contains 8 entries: `li2015megahit`, `gourle2019insilicoseq`, `meyer2018amber`, `fey2019pyg`, `wood2019kraken2`, `menzel2016kaiju`, `li2018minimap2`, `kolmogorov2020metaflye`. **Missing:** DIAMOND, Metax, Samovar, and R `sf`/`sfnetworks`/`tidygraph` | **PARTIAL** |
 
@@ -53,7 +53,7 @@
 | 23 | Wiki `Formats.md:1–180` | CFA, CDBG, CGT, `cgt_from_csr` (`:150`), edit proposals, PyG adapter, shared fixtures, `augment_cfa` (#304) | Matches code and `docs/formats.md` | **VERIFIED** |
 | 24 | Wiki `Contracts.md:1–130` | Contracts 1–7, sub-contracts `3a`, `4a`, `4b`, repeat unrolling (`#1108`), prediction objects | Matches code and `docs/contracts.md` | **VERIFIED** |
 | 25 | Wiki `Colouring.md:11–22, 104–106` | Summary table of colourings (`:11–22`) and dedicated section `Functional annotation colouring (functional, #303)` (`:104–106`) | `functional` **is** documented at lines 104–106, but is missing from the summary table at lines 11–22 | **PARTIAL** |
-| 26 | Wiki `Benchmarks.md:28–35, 69, 106–113` | Colourings summary table (`:28–35`), `eukaryota_family_25` (`:69`, 4-column row, 20000000 reads), `benchscore` AMBER (`:106–108`), `phage_species_5_hybrid` | Colourings table (`:28–35`) omits `coverage`, `entropy`, `edge_average`, `edge_decaying`, and `functional` | **GAP** |
+| 26 | Wiki `Benchmarks.md:28–35, 69, 83` | Colourings summary table (`:28–35`), `eukaryota_family_25` (`:69`, 4-column row, 20000000 reads), `benchscore` AMBER (`:106–108`), `phage_species_5_hybrid` | Colourings table (`:28–35`) omits `coverage`, `entropy`, `edge_average`, `edge_decaying`, and `functional` | **GAP** |
 | 27 | Wiki `Testing.md:1–50` & `Examples.md` | Test tiers, CI table, and `examples/` directories (`examples/cross_assembly` added in `13f5057` brings total to 9; wiki `Examples.md` lists 8 and omits `examples/cross_assembly`) | Matches workflows; 1 example missing from wiki `Examples.md` | **GAP** |
 
 ---
@@ -81,7 +81,7 @@ Source: `/home/box/knowledge/metametro/replies/cami-readme-gaps.md` (originally 
 | 15 | `node/edge_color_weights` channel only mentioned in passing in wiki | **CLOSED** | Wiki `6f0f852` / `5c2dc35`: documented colour weight channel in wiki `Formats.md` and `Colouring.md` |
 | 16 | Prediction objects unnamed in wiki | **CLOSED** | Wiki `273c528`: documents `GraphPrediction`, `predictions_from_ds`, and `edge_prediction` in `Contracts.md` |
 | 17 | Incomplete Contract 7 metadata in wiki | **CLOSED** | Wiki `ed42900`: added complete Contract 7 metadata fields |
-| 18 | `roxel` and `graph_states` examples missing from wiki | **CLOSED** | Wiki `1ef4369` (#567): adds `Examples.md` covering 8 of 9 `examples/` directories (`examples/cross_assembly` added in `13f5057` not yet added to wiki `Examples.md`) |
+| 18 | `roxel` and `graph_states` examples missing from wiki | **PARTIAL** | Wiki `1ef4369` (#567): adds `Examples.md` covering 8 of 9 `examples/` directories (`examples/cross_assembly` added in `13f5057` not yet added to wiki `Examples.md`) |
 | 19 | Wiki `Colouring.md` lost edge-orientation rule and T-phage chain numbers | **CLOSED** | Wiki `db8eb0f` restored edge-orientation rule; `cb52f67` restored T-phage chain numbers (`c19c311` added cross-link) |
 
 ---
@@ -90,7 +90,7 @@ Source: `/home/box/knowledge/metametro/replies/cami-readme-gaps.md` (originally 
 
 1. **External tools lists missing DIAMOND (and Metax in README):**
    - `README.md:71`: missing **DIAMOND** and **Metax**.
-   - `docs/implementation.md:78–95`: missing **DIAMOND** (Metax is listed at line 90); line 97 also still claims Flye has no entry in `cite/tools.bib` although `kolmogorov2020metaflye` is now at `cite/tools.bib:69`.
+   - `docs/implementation.md:78–95`: missing **DIAMOND** (Metax is listed at line 90); line 95 also still claims Flye has no entry in `cite/tools.bib` although `kolmogorov2020metaflye` is now at `cite/tools.bib:69`.
    - Wiki `Installation.md:49–64`: missing **DIAMOND** (Metax is listed at line 60).
 2. **Colouring summary tables lagging new methods:**
    - `docs/benchmarks.md:46–56`: missing `metax`, `functional`, and `evidence_assembly` (and `decaying` at line 51 omits `metax`).
