@@ -228,6 +228,7 @@ def build(
     edge_colouring_threshold: float | None = None,
     evidence_fasta: Path | None = None,
     evidence_paf: Path | None = None,
+    input_variant: str | None = None,
 ) -> BuildResult:
     """Build ``name``.
 
@@ -261,8 +262,12 @@ def build(
     destination = Path(outdir) if outdir is not None else default_outdir(spec, root=root)
     if destination.exists() and any(destination.iterdir()):
         raise ContractError([f"output directory is not empty: {destination}"])
+    if input_variant is not None:
+        from metametro.bench.sample_variants import check_input_variant
+
+        check_input_variant(spec.name, input_variant)
     if spec.kind == "inprocess":
-        return _inprocess(spec, destination, colourings, classifiers, requested=name)
+        return _inprocess(spec, destination, colourings, classifiers, requested=name, input_variant=input_variant)
     if spec.kind == "community":
         return _community(
             spec, destination, colourings, classifiers, execute=execute, requested=name
@@ -406,6 +411,72 @@ def _finish_manifest(
     write_yaml(destination / "manifest.yaml", manifest)
 
 
+def _conditional_samples(destination: Path, ctx: BuildContext, gold_namespaces: tuple[str, ...]) -> str:
+    """Paint conditional-sample ``sample`` colours on the written graphs (#1175).
+
+    Runs after ``materialize``, whose colourings may replace earlier colours, and
+    returns the identity of the painted CFA, computed the same way as
+    ``materialize`` does (coloured CFA, applied colourings, gold labels).
+    """
+    from metametro.bench.features import node_feature_layer
+    from metametro.bench.ground_truth import gold_identity_lines
+    from metametro.bench.identity import graph_identity
+    from metametro.bench.leakage import assert_cgt_no_target_leak
+    from metametro.bench.sample_variants import paint_conditional_samples
+    from metametro.converters.cdbg_to_cgt import cdbg_to_cgt
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.formats.cdbg.io import dump_cdbg
+    from metametro.formats.cfa.io import dump_cfa, load_cfa
+    from metametro.formats.cgt.io import dump_cgt
+    from metametro.identity import assert_cgt_matches_cdbg
+
+    coloured = paint_conditional_samples(load_cfa(destination / "cfa"), destination)
+    dump_cfa(coloured, destination / "cfa")
+    cdbg = cfa_to_cdbg(coloured)
+    dump_cdbg(cdbg, destination / "cdbg")
+    node_features, node_names = node_feature_layer(cdbg, coloured, k=ctx.composition_k)
+    cgt = cdbg_to_cgt(
+        cdbg,
+        node_features=node_features if node_names else None,
+        node_feature_names=node_names,
+        edge_feature_names=[],
+    )
+    assert_cgt_no_target_leak(cgt)
+    assert_cgt_matches_cdbg(cgt, cdbg)
+    dump_cgt(cgt, destination / "cgt")
+    manifest = read_yaml(destination / "manifest.yaml")
+    gold = _read_gold_labels(destination, gold_namespaces)
+    extra: list[str] = []
+    if ctx.composition_k != 4:
+        extra.append(f"features\tkmer_k={ctx.composition_k}")
+    if ctx.composition_n_clusters != 8:
+        extra.append(f"composition\tn_clusters={ctx.composition_n_clusters}")
+    return graph_identity(
+        coloured,
+        colourings=tuple(manifest["colourings"]),
+        ground_truth=gold_identity_lines(gold),
+        extra=extra,
+    )
+
+
+def _read_gold_labels(destination: Path, gold_namespaces: tuple[str, ...]):
+    from metametro.bench.ground_truth import GoldLabels
+    from metametro.tables import read_tsv
+
+    gold = {}
+    root = destination / "ground_truth"
+    for name in gold_namespaces:
+        node_path = root / f"{name}_nodes.tsv"
+        if not node_path.exists():
+            continue
+        split = lambda cell: tuple(part for part in str(cell or "").split(",") if part)
+        nodes = {row["node_id"]: split(row[name]) for row in read_tsv(node_path)[1]}
+        edges = {row["edge_id"]: split(row[name]) for row in read_tsv(root / f"{name}_edges.tsv")[1]}
+        values = tuple(row[name] for row in read_tsv(root / f"{name}_values.tsv")[1])
+        gold[name] = GoldLabels(namespace=name, values=values, nodes=nodes, edges=edges)
+    return gold
+
+
 def _inprocess(
     spec: BenchSpec,
     destination: Path,
@@ -413,10 +484,21 @@ def _inprocess(
     classifiers: ClassifierInputs,
     *,
     requested: str,
+    input_variant: str | None = None,
 ) -> BuildResult:
     ctx = classifiers.context(colourings)
     graph = PREPARE[spec.name](destination, ctx)
-    made: Materialized = materialize(graph, destination, ctx, gold_namespaces=spec.gold_namespaces)
+    from metametro.bench.sample_variants import HAND_BUILT_BUBBLE_BENCHES, apply_raw
+
+    if input_variant == "raw":
+        apply_raw(ctx)
+    enrich = input_variant == "enriched" and spec.name in HAND_BUILT_BUBBLE_BENCHES
+    made: Materialized = materialize(
+        graph,
+        destination,
+        ctx,
+        gold_namespaces=spec.gold_namespaces,
+    )
     _finish_manifest(
         spec,
         destination,
@@ -426,10 +508,26 @@ def _inprocess(
         colourings_requested=colourings,
         requested=requested,
     )
+    identity = made.identity
+    if enrich:
+        identity = _conditional_samples(destination, ctx, tuple(spec.gold_namespaces))
+        write_identity(destination / "identity.sha256", identity)
+        manifest = read_yaml(destination / "manifest.yaml")
+        manifest["identity"] = identity
+        write_yaml(destination / "manifest.yaml", manifest)
+    if input_variant is not None:
+        import hashlib
+
+        identity = hashlib.sha256(f"{made.identity}\ninput_variant\t{input_variant}\n".encode("utf-8")).hexdigest()
+        write_identity(destination / "identity.sha256", identity)
+        manifest = read_yaml(destination / "manifest.yaml")
+        manifest["identity"] = identity
+        manifest["input_variant"] = input_variant
+        write_yaml(destination / "manifest.yaml", manifest)
     return BuildResult(
         spec=spec,
         outdir=destination,
-        identity=made.identity,
+        identity=identity,
         colourings=made.colourings,
         status="built",
     )

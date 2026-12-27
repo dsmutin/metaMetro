@@ -57,6 +57,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--edge-colouring-threshold", type=float, default=None, help="threshold in (0, 1] for edge_average and edge_decaying colourings (default: 0.5)")
     parser.add_argument("--evidence-fasta", type=Path, default=None, help="evidence assembly FASTA for evidence_assembly colouring (#317)")
     parser.add_argument("--evidence-paf", type=Path, default=None, help="precomputed evidence-on-base PAF for evidence_assembly colouring (#317)")
+    parser.add_argument(
+        "--input-variant",
+        choices=("raw", "enriched"),
+        default=None,
+        help=(
+            "synthetic benchmarks only: raw keeps only the generated coverage, enriched adds the "
+            "sample layer from synthetic reads (conditional samples on hand-built bubble_* benches)"
+        ),
+    )
     args = parser.parse_args(argv)
     classifiers = {
         "kraken_db": args.kraken_db,
@@ -84,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--all does not take a benchmark name")
     if args.all and args.outdir is not None:
         parser.error("--all writes each benchmark under data/bench")
+    if args.all and args.input_variant is not None:
+        parser.error("--all does not take --input-variant")
     if args.all and args.colouring:
         parser.error("--all does not take --colouring; it applies every colouring that can run")
     if args.all:
@@ -109,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         colourings=colourings,
         execute=not args.contract_only,
         gtfs=args.gtfs,
+        input_variant=args.input_variant,
         **classifiers,
     )
     print(f"bench\t{result.spec.name}")
