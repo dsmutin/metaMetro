@@ -26,6 +26,7 @@ def test_contract_versions_are_pinned() -> None:
         "metagenome_to_graph",
         "graph_to_cfa",
         "colour_cfa",
+        "edge_colouring",
         "cfa_to_cdbg",
         "cdbg_to_cgt",
         "ds_on_cgt",

@@ -8,6 +8,7 @@ Each stage is a contract. The implementation underneath it is not. Contract vers
 | 2 metagenome → graph | `metagenome_to_graph` | 1.0 | Graph construction |
 | 3 graph → CFA | `graph_to_cfa` | 1.0 | Canonical representation |
 | 4 CFA colouring | `colour_cfa` | 1.0 | Colour layers on CFA |
+| 4a Edge colouring (sub-contract of 4) | `edge_colouring` | 1.0 | Derive CFA edge colours from vertex colours |
 | 5 CFA → CDBG | `cfa_to_cdbg` | 1.0 | Compaction |
 | 6 CDBG → CGT | `cdbg_to_cgt` | 1.0 | Tensorization |
 | 7 DS on CGT | `ds_on_cgt` | 1.0 | Graph analysis |
@@ -104,6 +105,16 @@ Every colouring namespace declares a `ColouringPolicy(value_kind, split, merge_p
 - `value_kind`: `categorical` (`taxon`, `sample`, `kraken2`, `kaiju`, `metax`, `decaying`, `accession`, `edge_average`, `edge_decaying`), `discrete` (`composition`, `coverage`, `entropy`), or `weighted` (`WEIGHTED_POLICY`, for continuous numeric layers).
 - `split`: `copy` (categorical/discrete) or `proportional` (weighted only, via `apply_split`).
 - `merge_parallel` / `merge_adjacent`: pluggable merge strategy names resolved through `register_merge_strategy` / `get_merge_strategy` / `apply_merge` (built-in strategies cannot be overwritten or removed). Built-in defaults are `union` for categorical and discrete namespaces, and `sum` (parallel repeat instances) / `length_weighted_mean` (adjacent unitigs) for weighted namespaces; callers can register and pass custom strategies (for example Bayesian combiners).
+
+### Sub-contract 4a — edge colouring from vertex colours (`edge_colouring` 1.0)
+
+`edge_colouring` is a sub-contract of Contract 4 (`metametro.contracts.edge_colouring`, #253): it derives CFA edge colour sets from incident non-gold vertex colour layers without changing node ids, edge ids, sequences, or topology.
+
+- **Input:** a valid CFA whose vertices carry one or more non-gold colour namespaces (gold namespaces declared in `GOLD_NAMESPACES` / `BenchSpec.gold_namespaces` are never read).
+- **Output:** a CFA with edge `color_set` written via `colour_cfa(..., target=("edge",))` / `paint_namespace` under the method's own namespace (`edge_average` or `edge_decaying`); vertex colour sets are untouched. Values are formatted `<source_namespace>:<value>` so colours from different vertex namespaces never collide.
+- **Binarization rule:** each endpoint contributes a normalized per-namespace probability distribution over its vertex colours (uniform across the endpoint's colours, or weighted when `color_weights` are present). `mode="average"` averages the `source` and `target` distributions and keeps every colour with mass `>= threshold` (default `0.5`, no argmax fallback — two distinct single-label endpoints each have mass `0.5` and both are kept at `0.5`). `mode="intersection"` keeps colours present on both endpoints.
+- **Registry order:** edge colouring methods (`edge_average`, then `edge_decaying`) are registered and executed **last** in `metametro.bench.colourings`, after all vertex colourings and `decaying`, so they see the final non-gold vertex colour layers.
+- **Breaking:** mutating vertex colours or graph topology, reading gold namespaces, or writing into an existing vertex namespace. Adding new edge-derivation methods under fresh namespaces is non-breaking.
 
 ## Contract 5 — CFA → CDBG
 
