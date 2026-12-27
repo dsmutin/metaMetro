@@ -571,9 +571,15 @@ def _install_fake_hybrid_tools(monkeypatch: pytest.MonkeyPatch, calls: list[list
 def _hybrid_genomes(tmp_path: Path) -> Path:
     gdir = tmp_path / "genomes"
     gdir.mkdir()
-    root = Path(__file__).resolve().parents[1]
-    for fa in sorted((root / "data" / "raw" / "genomes").glob("*.fna")):
-        shutil.copy(fa, gdir / fa.name)
+    seqs = {
+        "T1": "ACGTTAGCGATGCTAGGCAATCGTACGTTGCTAAGTCGATCCGATGCTAGGCAATCGTAC",
+        "T3": "CCAGTCATGCGATTCGAGCTAACGTCAGTCGATCGAATCGTAGCTGATCGATGCTAGCTA",
+        "T4": "TTGCATGCTAGCTAGCGATCGATGCTAGCTAGCATCGATCGTAGCTAGCGATCGATGCTA",
+        "T5": "GGCATCGATCGTAGCTAGCTAGCGATCGATGCTAGCTAGCATCGATCGTAGCTAGCGATC",
+        "T7": "AAGCTAGCTAGCGATCGATGCTAGCTAGCATCGATCGTAGCTAGCGATCGATGCTAGCTA",
+    }
+    for name, seq in seqs.items():
+        (gdir / f"{name}.fna").write_text(f">{name}\n{seq}\n", encoding="utf-8")
     return gdir
 
 
