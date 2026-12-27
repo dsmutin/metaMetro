@@ -35,6 +35,22 @@ from metametro.contracts.colouring import (
     paint_namespace,
 )
 from metametro.contracts.composition import colour_by_composition, kmeans_onehot
+from metametro.contracts.cross_assembly import (
+    AlignmentRecord,
+    AlignmentTable,
+    ChainLink,
+    UnalignedSegment,
+    align_evidence,
+    augment_cfa,
+    colour_and_augment_by_assembly,
+    colour_by_evidence_assembly,
+    evidence_chains,
+    node_coverage_intervals,
+    paint_assembly_source,
+    parse_paf,
+    render_cross_assembly_dot,
+    unaligned_evidence_segments,
+)
 from metametro.contracts.decaying import colour_decaying, decaying_distributions
 from metametro.contracts.ds import run_ds
 from metametro.contracts.external import (
@@ -47,7 +63,21 @@ from metametro.contracts.external import (
 from metametro.contracts.versions import CONTRACTS
 
 __all__ = [
+    "AlignmentRecord",
+    "AlignmentTable",
     "CONTRACTS",
+    "ChainLink",
+    "UnalignedSegment",
+    "align_evidence",
+    "augment_cfa",
+    "colour_and_augment_by_assembly",
+    "colour_by_evidence_assembly",
+    "evidence_chains",
+    "node_coverage_intervals",
+    "paint_assembly_source",
+    "parse_paf",
+    "render_cross_assembly_dot",
+    "unaligned_evidence_segments",
     "accession_from_read_id",
     "colour_by_composition",
     "colour_by_read_accessions",
