@@ -886,6 +886,25 @@ def _verify_overlap_sequence(
         )
 
 
+
+def _default_row(header: Sequence[str], features: Mapping[str, Any]) -> dict[str, str]:
+    """Build a schema-valid default row for newly added CFA nodes or edges (#1384)."""
+    row: dict[str, str] = {}
+    for col in header:
+        dtype = str(features.get(col, ""))
+        if dtype == "float":
+            row[col] = "0.0"
+        elif dtype == "int":
+            row[col] = "0"
+        elif dtype == "bool":
+            row[col] = "false"
+        elif dtype == "orientation":
+            row[col] = "++"
+        else:
+            row[col] = ""
+    return row
+
+
 def augment_cfa(
     base: CfaGraph,
     evidence: Path | Mapping[str, str],
@@ -992,7 +1011,7 @@ def augment_cfa(
                 max_mismatch_rate=max_overlap_mismatch_rate,
             )
             eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
-            erow = {col: "" for col in out.edge_header}
+            erow = _default_row(out.edge_header, aug_edge_feats)
             erow["edge_id"] = eid
             erow["source"] = cand.source
             erow["target"] = cand.target
@@ -1025,7 +1044,7 @@ def augment_cfa(
                 existing_node_ids.add(ins_id)
                 used_insert_intervals.add((ev_id, ins_start, ins_end))
                 out.sequences[ins_id] = ins_seq
-                ins_row = {col: "" for col in out.node_header}
+                ins_row = _default_row(out.node_header, aug_node_feats)
                 ins_row["node_id"] = ins_id
                 if "length" in ins_row:
                     ins_row["length"] = str(len(ins_seq))
@@ -1043,7 +1062,7 @@ def augment_cfa(
                     (ins_id, cand.target, f"+{cand.orientation[1]}"),
                 ):
                     eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
-                    erow = {col: "" for col in out.edge_header}
+                    erow = _default_row(out.edge_header, aug_edge_feats)
                     erow["edge_id"] = eid
                     erow["source"] = e_src
                     erow["target"] = e_dst
@@ -1061,7 +1080,7 @@ def augment_cfa(
                     added_edges += 1
             else:
                 eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
-                erow = {col: "" for col in out.edge_header}
+                erow = _default_row(out.edge_header, aug_edge_feats)
                 erow["edge_id"] = eid
                 erow["source"] = cand.source
                 erow["target"] = cand.target
@@ -1078,7 +1097,7 @@ def augment_cfa(
                 added_edges += 1
         else:
             eid, edge_counter = _next_edge_id("ev_bridge_", edge_counter)
-            erow = {col: "" for col in out.edge_header}
+            erow = _default_row(out.edge_header, aug_edge_feats)
             erow["edge_id"] = eid
             erow["source"] = cand.source
             erow["target"] = cand.target
@@ -1106,7 +1125,7 @@ def augment_cfa(
             continue
         existing_node_ids.add(new_id)
         out.sequences[new_id] = seg.sequence
-        new_row = {col: "" for col in out.node_header}
+        new_row = _default_row(out.node_header, aug_node_feats)
         new_row["node_id"] = new_id
         if "length" in new_row:
             new_row["length"] = str(len(seg.sequence))
@@ -1148,7 +1167,7 @@ def augment_cfa(
             if (msrc, mdst, gorient) in existing_edges:
                 continue
             eid, ev_edge_counter = _next_edge_id("ev_graph_", ev_edge_counter)
-            erow = {col: "" for col in out.edge_header}
+            erow = _default_row(out.edge_header, aug_edge_feats)
             erow["edge_id"] = eid
             erow["source"] = msrc
             erow["target"] = mdst

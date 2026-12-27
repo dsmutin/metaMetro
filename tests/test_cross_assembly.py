@@ -476,11 +476,28 @@ def test_cross_assembly_example_artifacts_exist() -> None:
 
 @pytest.mark.optional
 def test_minimap2_backend_smoke(tmp_path: Path) -> None:
-    """#307 optional test: real minimap2 alignment when minimap2 is installed on PATH."""
+    """#307/#1385 optional test: real minimap2 alignment when minimap2 is installed on PATH."""
     if shutil.which("minimap2") is None:
         pytest.skip("minimap2 not installed")
-    base = _toy_base_cfa()
-    ev = {"c1": base.sequences["n1"] + base.sequences["n2"]}
+    # Sequences >=200 bp so minimap2's default chain length produces real hits (#1385).
+    motif = "ACGTTAGCGATGCTAGGCAATCGTACGTTGCTAAGTCGATCCGTAGCGAT"
+    s1 = motif * 4
+    s2 = ("CCAGTCATGCGATTCGAGCTAACGTCAGTCGATCGAATCGTAGCTGATCG") * 4
+    base = CfaGraph(
+        metadata={
+            "schema_version": "1.0",
+            "graph_id": "mm2_smoke",
+            "graph_type": "debruijn",
+            "k": 21,
+            "features": {"node": {}, "edge": {"orientation": "str", "overlap": "int"}},
+        },
+        sequences={"n1": s1, "n2": s2},
+        nodes=[{"node_id": "n1"}, {"node_id": "n2"}],
+        edges=[{"edge_id": "e1", "source": "n1", "target": "n2", "orientation": "++", "overlap": "0"}],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target", "orientation", "overlap"],
+    )
+    ev = {"c1": s1 + s2}
     table = align_evidence(base, ev, backend="minimap2", work_dir=tmp_path)
     assert table.metadata["method"] == "minimap2"
     assert len(table.records) >= 1
