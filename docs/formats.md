@@ -242,7 +242,7 @@ A missing required file raises `ContractError`. `dump_cgt` removes a stale weigh
 
 ## Edit proposals
 
-An edit proposal is not a fourth graph format. A model that reads a CGT builds an `EditProposal` and does not write the CDBG or the CFA. `apply_edit_proposal` returns a new CDBG. The input object stays as it was. An invalid proposal raises `ContractError` and returns nothing.
+An edit proposal is not a fourth graph format. Supported structural operations include `split_unitig`, `merge_unitigs`, `duplicate_unitig`, `merge_parallel` (reversible repeat unrolling and parallel collapse following `ColouringPolicy` split/merge rules, #1108), `remove_node`, `remove_edge`, and `add_edge`. A model that reads a CGT builds an `EditProposal` and does not write the CDBG or the CFA. `apply_edit_proposal` returns a new CDBG. The input object stays as it was. An invalid proposal raises `ContractError` and returns nothing.
 
 Each edit names a CDBG unitig id or link id. A split is allowed only between CFA members. The two new unitig ids record the parent unitig id; they are not biological ids, and the CFA node ids on each side stay the original ids. The boundary CFA edge becomes a link and keeps that edge id. A merge is allowed only when one forward link joins the two unitigs, that link is the upstream unitig's only outgoing link and the downstream unitig's only incoming link, and the overlap bases match. The merged unitig records both parent unitig ids. The absorbed link becomes an internal edge and keeps its CFA edge id.
 

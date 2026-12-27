@@ -7,6 +7,7 @@ Each stage is a contract. The implementation underneath it is not. Contract vers
 | 1 genome → metagenome | `genome_to_metagenome` | 1.0 | Biological simulation |
 | 2 metagenome → graph | `metagenome_to_graph` | 1.0 | Graph construction |
 | 3 graph → CFA | `graph_to_cfa` | 1.0 | Canonical representation |
+| 3a CFA augmentation (assembly-on-assembly) | `augment_cfa` | 1.0 | Augment a base CFA with additional assemblies/alignments |
 | 4 CFA colouring | `colour_cfa` | 1.0 | Colour layers on CFA |
 | 4a Edge colouring (sub-contract of 4) | `edge_colouring` | 1.0 | Derive CFA edge colours from vertex colours |
 | 5 CFA → CDBG | `cfa_to_cdbg` | 1.0 | Compaction |
@@ -58,6 +59,15 @@ Breaking: losing sequences, connectivity, or unique ids. Adding coverage or swap
 Input: any graph that already satisfies Contract 2. Output: the minimal CFA directory (`metadata.yaml`, `nodes.fna`, `nodes.tsv`, `edges.tsv`). CFA ids are the semantic ids. A backend id that differs from the CFA id must be stored beside it; the minimal de Bruijn builder uses the CFA id as the only id, so no extra map is written.
 
 Breaking: changing what `node_id` means, dropping sequence, or making the topology unrecoverable. New optional columns are non-breaking.
+
+### Contract 3a — CFA augmentation / assembly-on-assembly (`augment_cfa` 1.0)
+
+`augment_cfa` (#304) augments a base CFA (e.g. a short-read de Bruijn assembly) with one or more additional assemblies or alignment artifacts (e.g. long-read metaFlye/metaMDBG contigs, OLC graphs, or read-to-graph alignments) without introducing a fourth graph format.
+
+- **Input:** a valid base CFA + one or more additional assembly graphs/FASTA contigs or alignment tables (GFA/FASTA/PAF/GAF).
+- **Output:** a new valid CFA (schema `1.0`) whose `metadata.json` records `contract: "augment_cfa"`, `contract_version: "1.0"`, `parent_graph_id` (pointing at the base CFA's `graph_id`), and `added_assemblies` (source name, assembler/aligner, version/parameters). Base nodes and edges keep stable ids; added nodes, bridging edges, and source colour layers use non-gold namespaces (such as `assembly_source` or `long_read_bridge`).
+- **Non-leakage invariant:** `augment_cfa` never reads `ground_truth/` and never writes into `GOLD_NAMESPACES` (`taxon`, `genome`, `ground_truth`, `gold`). Every output CFA must pass both `validate_cfa` and `assert_no_target_leak`.
+- **Breaking:** mutating the base CFA in place, dropping `parent_graph_id` or assembly provenance, or writing gold/target labels into the augmented CFA. Adding new alignment/bridging methods or non-gold colour namespaces is non-breaking.
 
 ## Contract 4 — colouring
 
