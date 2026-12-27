@@ -13,7 +13,6 @@ import pytest
 from metametro.bench.bubble_gold import BUBBLE_COLUMNS, alignment_node_species, write_phage_bubbles_by_alignment
 from metametro.bench.paths import default_outdir
 from metametro.bench.registry import resolve
-from metametro.contracts.assembly import load_genomes
 from metametro.tables import read_tsv, read_yaml
 
 pytestmark = pytest.mark.mandatory
@@ -53,7 +52,7 @@ def test_alignment_bubbles_are_deterministic_and_in_bubble_format(tmp_path: Path
     for name in ("a", "b"):
         copy = tmp_path / name
         shutil.copytree(folder, copy)
-        write_phage_bubbles_by_alignment(copy, load_genomes(GENOMES))
+        write_phage_bubbles_by_alignment(copy, GENOMES)
         outputs.append((copy / "ground_truth" / "bubbles.tsv").read_bytes())
     assert outputs[0] == outputs[1]
     assert outputs[0] == (folder / "ground_truth" / "bubbles.tsv").read_bytes()

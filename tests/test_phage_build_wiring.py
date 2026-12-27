@@ -106,7 +106,7 @@ def test_phage_build_writes_taxon_values_and_bubbles_before_identity_and_manifes
     outdir = tmp_path / "phage_10"
     seen: list[tuple[bool, bool, bool, bool]] = []
 
-    def bubbles(path: Path, _genomes: object = None) -> Path:
+    def bubbles(path: Path, *_args: object) -> Path:
         seen.append(
             (
                 (path / "ground_truth" / "taxon_values.tsv").is_file(),
@@ -136,7 +136,7 @@ def test_failed_phage_ground_truth_leaves_no_identity_or_manifest(
 ) -> None:
     outdir = tmp_path / "phage_10"
 
-    def bubbles(path: Path, _genomes: object = None) -> Path:
+    def bubbles(path: Path, *_args: object) -> Path:
         raise RuntimeError("bubble gold failed")
 
     monkeypatch.setattr("metametro.bench.bubble_gold.write_phage_bubbles_by_alignment", bubbles)

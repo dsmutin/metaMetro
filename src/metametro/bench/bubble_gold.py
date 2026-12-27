@@ -290,10 +290,20 @@ def alignment_node_species(
     return found
 
 
-def write_phage_bubbles_by_alignment(outdir: Path, genomes: Mapping[str, str]) -> Path:
-    """Write ``ground_truth/bubbles.tsv`` from exact alignment of the CFA nodes to ``genomes`` (#1176)."""
+def write_phage_bubbles_by_alignment(
+    outdir: Path, genome_dir: Path, pinned: Collection[str] | None = None
+) -> Path:
+    """Write ``ground_truth/bubbles.tsv`` from exact alignment of the CFA nodes to the genomes in ``genome_dir`` (#1176).
+
+    ``pinned`` restricts the genomes to those names when given.
+    """
+    from metametro.contracts.assembly import load_genomes
     from metametro.formats.cdbg.io import load_cdbg
     from metametro.formats.cfa.io import load_cfa
+
+    genomes = load_genomes(genome_dir)
+    if pinned is not None:
+        genomes = {name: seq for name, seq in genomes.items() if name in pinned}
 
     outdir = Path(outdir)
     _, values = read_tsv(outdir / "ground_truth" / "taxon_values.tsv")

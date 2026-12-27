@@ -886,8 +886,7 @@ def _external(
                 from metametro.contracts.assembly import load_genomes
 
                 pinned = {genome.name for genome in pinned_genomes(spec.name)}
-                sequences = {name: seq for name, seq in load_genomes(genomes).items() if name in pinned}
-                write_phage_bubbles_by_alignment(outdir, sequences)
+                write_phage_bubbles_by_alignment(outdir, genomes, pinned)
             else:
                 write_phage_bubbles(outdir)
 
