@@ -489,3 +489,22 @@ def test_eukaryota_family_25_contract_build_is_deterministic(tmp_path: Path) -> 
     left = build("eukaryota_family_25", outdir=tmp_path / "c1", execute=False)
     right = build("euk25", outdir=tmp_path / "c2", execute=False)
     assert (left.outdir / "identity.sha256").read_text(encoding="utf-8") == (right.outdir / "identity.sha256").read_text(encoding="utf-8")
+
+
+def test_agent_skills_and_cursor_symlinks_are_in_sync() -> None:
+    """Every skill under agents/skills/ has frontmatter and a matching .cursor/skills/ symlink (#218, #258)."""
+    repo_root = Path(__file__).resolve().parents[1]
+    skills_dir = repo_root / "agents" / "skills"
+    cursor_skills = repo_root / ".cursor" / "skills"
+    expected = {"cfa-viz", "code-review", "create-bench", "debug", "do-bench"}
+    found = {p.name for p in skills_dir.iterdir() if p.is_dir()}
+    assert expected.issubset(found)
+    for name in sorted(expected):
+        skill_md = skills_dir / name / "SKILL.md"
+        assert skill_md.is_file()
+        head = skill_md.read_text(encoding="utf-8")[:600]
+        assert f"name: {name}" in head
+        assert "disable-model-invocation: true" in head
+        link = cursor_skills / name
+        assert link.is_symlink()
+        assert link.resolve() == (skills_dir / name).resolve()
