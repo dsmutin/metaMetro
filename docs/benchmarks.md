@@ -193,6 +193,7 @@ Pinned NCBI communities and external contracts are in the same registry. `metame
 | `4domain_family_100_half` | half100half | every other family, 50 families |
 | `4domain_family_100_x10` | high100_enriched | same families, 1000000 reads |
 | `4domain_family_100_half_x10` | half100half_enriched | 50 families, 1000000 reads |
+| `eukaryota_family_25` | euk25 | 25 eukaryotic families (50 genomes, fungi & protists), family rank, 1000000 reads |
 | `3domain_genus_75` | low75 | 75 genera, 3 domains, genus rank |
 | `3domain_genus_75_half` | low75half | 38 genera |
 | `3domain_genus_75_x10` | low75_enriched | 75 genera, 1000000 reads |

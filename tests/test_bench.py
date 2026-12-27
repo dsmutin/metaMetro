@@ -478,3 +478,14 @@ def test_manifest_records_colourings_requested_and_version(tmp_path: Path) -> No
     assert contract_manifest["status"] == "contract"
     assert contract_manifest["colourings_requested"] is None
     assert contract_manifest["metametro_version"] == metametro.__version__
+
+
+def test_eukaryota_family_25_contract_build_is_deterministic(tmp_path: Path) -> None:
+    """eukaryota_family_25 (alias euk25) resolves and builds deterministically (#197)."""
+    from metametro.bench.registry import resolve
+
+    spec = resolve("euk25")
+    assert spec.name == "eukaryota_family_25"
+    left = build("eukaryota_family_25", outdir=tmp_path / "c1", execute=False)
+    right = build("euk25", outdir=tmp_path / "c2", execute=False)
+    assert (left.outdir / "identity.sha256").read_text(encoding="utf-8") == (right.outdir / "identity.sha256").read_text(encoding="utf-8")

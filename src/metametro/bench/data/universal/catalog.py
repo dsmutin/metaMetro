@@ -24,6 +24,7 @@ _COMMUNITY_ROWS = (
     ("4domain_family_100_half", "half100half", 50, 4, "family", 100_000, "4domain_family_100"),
     ("4domain_family_100_x10", "high100_enriched", 100, 4, "family", 1_000_000, "4domain_family_100"),
     ("4domain_family_100_half_x10", "half100half_enriched", 50, 4, "family", 1_000_000, "4domain_family_100_half"),
+    ("eukaryota_family_25", "euk25", 25, 1, "family", 1_000_000, "4domain_family_100"),
     ("3domain_genus_75", "low75", 75, 3, "genus", 100_000, ""),
     ("3domain_genus_75_half", "low75half", 38, 3, "genus", 100_000, "3domain_genus_75"),
     ("3domain_genus_75_x10", "low75_enriched", 75, 3, "genus", 1_000_000, "3domain_genus_75"),
