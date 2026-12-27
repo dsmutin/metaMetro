@@ -31,9 +31,9 @@ pytestmark = pytest.mark.mandatory
 
 def _toy_base_cfa() -> CfaGraph:
     # Three distinct 30 bp base nodes; only n1 -> n2 exists in base; n2 -> n3 is missing (bridgeable).
-    s1 = "ACGTACGTACGTACGTACGTACGTACGTAC"
-    s2 = "TTGGCCAATTGGCCAATTGGCCAATTGGCC"
-    s3 = "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGC"
+    s1 = "ACGTTAGCGATGCTAGGCAATCGTACGTTG"
+    s2 = "TTGGCAAATCCGATGGCCTTAGGCAATCCG"
+    s3 = "GCTAGGAATCCGTTAGCGAATGGCTAGCAT"
     return CfaGraph(
         metadata={
             "schema_version": "1.0",
@@ -168,3 +168,50 @@ def test_align_evidence_with_real_minimap2(tmp_path: Path) -> None:
     table = align_evidence(base, ev, backend="minimap2", params={"preset": "asm20"}, work_dir=tmp_path)
     assert table.metadata["method"] == "minimap2"
     assert len(table.records) >= 1
+
+
+def test_phage_species_5_hybrid_bench_spec_and_contract_identity(tmp_path: Path) -> None:
+    """#297: phage_species_5_hybrid defines dual ONT + Illumina libraries with deterministic identity."""
+    from metametro.bench.data.universal.catalog import external_specs, write_external_contract
+
+    spec = external_specs()["phage_species_5_hybrid"]
+    assert spec.assembler == "metaflye+megahit"
+    techs = [lib.technology for lib in spec.libraries]
+    assert techs == ["ont", "illumina"]
+    d1, d2 = tmp_path / "r1", tmp_path / "r2"
+    write_external_contract(spec, d1)
+    write_external_contract(spec, d2)
+    f1 = sorted(p.relative_to(d1).as_posix() for p in d1.rglob("*") if p.is_file())
+    f2 = sorted(p.relative_to(d2).as_posix() for p in d2.rglob("*") if p.is_file())
+    assert f1 and f1 == f2
+    for rel in f1:
+        assert (d1 / rel).read_bytes() == (d2 / rel).read_bytes()
+
+
+def test_score_cross_assembly_measures_bridges_coverage_gain_and_n50() -> None:
+    """#205: cross-assembly scorer measures bridge precision, coverage gain, unitig N50, and rejects missing truth."""
+    from metametro.bench.scoring.assembly.universal.cross_assembly import score_cross_assembly
+
+    base = _toy_base_cfa()
+    extra = "CCCCCCCCCCGGGGGGGGGGATATATATATCCCCCCCCCCGGGGGGGGGGATATATATAT"
+    truth_genome = base.sequences["n1"] + "AAAA" + base.sequences["n2"] + "TTTT" + base.sequences["n3"] + extra
+    augmented = colour_and_augment_by_assembly(
+        base,
+        {"c1": truth_genome},
+        backend="kmer_containment",
+        params={"k": 15},
+        min_unaligned=50,
+        min_span_count=1,
+    )
+    metrics = score_cross_assembly(base, augmented, truth_genomes={"phage_1": truth_genome})
+    assert metrics.added_nodes == 1
+    assert metrics.added_edges == 1
+    assert metrics.total_bridges == 1
+    assert metrics.correct_bridges == 1
+    assert metrics.chimeric_bridges == 0
+    assert metrics.bridge_precision == pytest.approx(1.0)
+    assert metrics.coverage_gain > 0.0
+    assert metrics.augmented_unitig_n50 >= metrics.base_unitig_n50
+
+    with pytest.raises(ContractError, match="non-empty truth_genomes"):
+        score_cross_assembly(base, augmented, truth_genomes={})

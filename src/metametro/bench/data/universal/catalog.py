@@ -80,6 +80,21 @@ def external_specs() -> dict[str, BenchSpec]:
             k=21,
             libraries=(LibrarySpec(library_id="lib_1", technology="illumina", layout="PE"),),
         ),
+        "phage_species_5_hybrid": BenchSpec(
+            name="phage_species_5_hybrid",
+            assembler="metaflye+megahit",
+            properties="hybrid_ont_illumina",
+            summary=phage + " Dual-technology hybrid benchmark: ONT (metaFlye) + Illumina (MEGAHIT) with shared ground_truth/.",
+            scoring=("assembly", "assembly_binning"),
+            kind="external",
+            total_reads=4000,
+            pair_count=5,
+            k=21,
+            libraries=(
+                LibrarySpec(library_id="ont", technology="ont", layout="SE"),
+                LibrarySpec(library_id="illumina", technology="illumina", layout="PE"),
+            ),
+        ),
         "phage_species_5_x10": BenchSpec(
             name="phage_species_5_x10",
             canonical_identity="78121c1b05a5814bfc17ac3b7650ed5223a0f584cfada24e9224b7ba0364564c",
