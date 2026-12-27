@@ -138,6 +138,13 @@ Since #1359, `cfa_to_cdbg` carries declared numeric CFA columns into the sidecar
 
 Breaking: dropping the mapping, sequences, or colours, or changing the compaction rule without a schema bump. Another backend is non-breaking. Optional annotation files are non-breaking.
 
+### Repeat unrolling and parallel collapse (`duplicate_unitig`, `merge_parallel`, #1108)
+
+CDBG edit proposals (`metametro.edits`) support reversible repeat unrolling and parallel collapse without altering CFA schema invariants:
+
+- `duplicate_unitig(target, parameters={copies, shares?, new_unitig_ids?, policies?})`: replaces `target` with `copies >= 2` parallel unitig instances with fresh CFA member ids, internal edge ids, and duplicated incident links, recording `unitig_parents` and `link_parents` in `edit_provenance`. Colour sets and `color_weights` follow each namespace's `ColouringPolicy.split` (`copy` for categorical/discrete, `proportional` for weighted).
+- `merge_parallel(target, secondary_target, parameters={extra_targets?, merged_id?, policies?})`: collapses 2+ parallel unitigs with identical sequences, CFA member lengths, and internal overlaps back into one unitig, taking the union of `color_ids`, merging `color_weights` via `ColouringPolicy.merge_parallel` (`sum` for weighted, `union` for categorical/discrete), and deduplicating **only** links incident to the merged unitigs (unrelated parallel links elsewhere in the graph remain untouched).
+
 ## Contract 6 — CDBG → CGT
 
 Input: a CDBG plus optional feature and label arrays. Arrays follow unitig-id order for nodes and `cdbg.links` order for edges; conversion then permutes edges into CSR order. A dict keyed by unitig id or link id is also accepted. `F_v = 0` and `F_e = 0` are valid. `node_annotation` and `edge_annotation` are optional `(namespace, feature)` pairs. Node pairs must already be unitig-level sidecar rows. Edge pairs must already be link-level sidecar rows. Those columns are appended after the explicit feature columns, in dense-id order and in CSR order. An internal-edge layer is not written into `X_edge`. A per-CFA-node layer is not silently aggregated into `X_node`; join it with `node_lineage`. A missing selected target raises `ContractError`.

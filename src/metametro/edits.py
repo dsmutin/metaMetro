@@ -1427,10 +1427,14 @@ def _merge_parallel(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None
     cdbg.unitigs = [item for item in cdbg.unitigs if item.unitig_id not in target_set] + [merged_unitig]
     cdbg.mapping = [row for row in cdbg.mapping if row.cfa_node_id not in dropped_members]
 
-    # Redirect and deduplicate parallel incident links
+    # Redirect and deduplicate only links incident to target_set; keep unrelated links untouched.
+    unrelated_links: list[Link] = []
     grouped: dict[tuple[str, str, str | None, int | None], list[Link]] = {}
     order: list[tuple[str, str, str | None, int | None]] = []
     for link in cdbg.links:
+        if link.source not in target_set and link.target not in target_set:
+            unrelated_links.append(link)
+            continue
         src = merged_id if link.source in target_set else link.source
         dst = merged_id if link.target in target_set else link.target
         key = (src, dst, link.orientation, link.overlap)
@@ -1448,11 +1452,11 @@ def _merge_parallel(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None
             )
         )
 
-    deduped_links: list[Link] = []
+    deduped_incident: list[Link] = []
     for key in order:
         group = grouped[key]
         if len(group) == 1:
-            deduped_links.append(group[0])
+            deduped_incident.append(group[0])
             continue
         rep = group[0]
         cset = set()
@@ -1460,6 +1464,6 @@ def _merge_parallel(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None
             cset.update(item.color_ids)
         rep.color_ids = sorted(cset)
         _merge_weight_rows(cdbg, edit, "edge", [item.link_id for item in group], rep.link_id, ns_by_color)
-        deduped_links.append(rep)
-    cdbg.links = deduped_links
+        deduped_incident.append(rep)
+    cdbg.links = unrelated_links + deduped_incident
     cdbg.metadata["edit_provenance"]["unitig_parents"][merged_id] = list(targets)

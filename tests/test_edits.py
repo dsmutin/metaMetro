@@ -452,3 +452,125 @@ def test_merge_parallel_rejects_mismatched_sequences() -> None:
     )
     with pytest.raises(ContractError, match="identical sequences"):
         validate_edit_proposal(bad, cdbg)
+
+
+def test_duplicate_unitig_validation_rejects_bad_copies_shares_and_ids() -> None:
+    """duplicate_unitig rejects copies < 2, invalid shares, and colliding new_unitig_ids (#1108)."""
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.fixtures import mock_cfa
+
+    cdbg = cfa_to_cdbg(mock_cfa())
+    u0, u1 = cdbg.unitigs[0], cdbg.unitigs[1]
+    for params, pattern in (
+        ({"copies": 1}, "copies must be an integer >= 2"),
+        ({"copies": 0}, "copies must be an integer >= 2"),
+        ({"copies": 2, "shares": [1.0]}, "shares must be a list of length 2"),
+        ({"copies": 2, "shares": [-0.5, 1.5]}, "shares must be non-negative"),
+        ({"copies": 2, "shares": [0.0, 0.0]}, "shares must sum to > 0"),
+        ({"copies": 2, "new_unitig_ids": [u1.unitig_id, "u_fresh"]}, "collides with an existing unitig"),
+    ):
+        prop = EditProposal(
+            proposal_id="bad_dup",
+            source="test",
+            edits=(
+                GraphEdit(
+                    edit_id="e1",
+                    operation="duplicate_unitig",
+                    target=u0.unitig_id,
+                    secondary_target=None,
+                    parameters=params,
+                    reason="bad params",
+                    confidence=0.5,
+                    model_id="m",
+                    model_version="1",
+                ),
+            ),
+        )
+        with pytest.raises(ContractError, match=pattern):
+            validate_edit_proposal(prop, cdbg)
+
+
+def test_merge_parallel_unions_distinct_colors_keeps_unrelated_parallel_links_and_handles_3_copies() -> None:
+    """merge_parallel unions distinct color_ids, preserves unrelated parallel links (B1), and supports 3+ copies (#1108)."""
+    from metametro.contracts.colouring import paint_namespace
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.fixtures import mock_cfa
+    from metametro.formats.cdbg.model import Link
+
+    cfa = paint_namespace(
+        mock_cfa(),
+        namespace="sample",
+        node_values={row["node_id"]: ["s1", "s2"] for row in mock_cfa().nodes},
+    )
+    cdbg = cfa_to_cdbg(cfa)
+    # Add an unrelated parallel pair of links between two unitigs not equal to u0
+    u0 = cdbg.unitigs[0]
+    others = [u for u in cdbg.unitigs if u.unitig_id != u0.unitig_id]
+    assert len(others) >= 2
+    oa, ob = others[0].unitig_id, others[1].unitig_id
+    cdbg.links.append(Link(link_id="unrelated_p1", source=oa, target=ob, orientation="++", color_ids=[], overlap=0))
+    cdbg.links.append(Link(link_id="unrelated_p2", source=oa, target=ob, orientation="++", color_ids=[], overlap=0))
+
+    dup3 = apply_edit_proposal(
+        EditProposal(
+            proposal_id="dup3",
+            source="resolver",
+            edits=(
+                GraphEdit(
+                    edit_id="e_dup3",
+                    operation="duplicate_unitig",
+                    target=u0.unitig_id,
+                    secondary_target=None,
+                    parameters={"copies": 3},
+                    reason="3x repeat",
+                    confidence=0.9,
+                    model_id="r",
+                    model_version="1",
+                ),
+            ),
+        ),
+        cdbg,
+    )
+    copy_ids = sorted(
+        uid for uid, parents in dup3.metadata["edit_provenance"]["unitig_parents"].items() if parents == [u0.unitig_id]
+    )
+    assert len(copy_ids) == 3
+
+    # Give each copy a distinct subset of colours so merge_parallel must union them
+    sample_cids = sorted(int(r["color_id"]) for r in (dup3.colors or []) if r["namespace"] == "sample")
+    assert len(sample_cids) >= 2
+    by_uid = {u.unitig_id: u for u in dup3.unitigs}
+    by_node = {row.cfa_node_id: row for row in dup3.mapping}
+    for uid, cid in zip(copy_ids, [sample_cids[0], sample_cids[1], sample_cids[0]]):
+        u = by_uid[uid]
+        for m in u.members:
+            by_node[m].color_ids = [cid]
+        u.color_ids = [cid]
+
+    merged = apply_edit_proposal(
+        EditProposal(
+            proposal_id="mp3",
+            source="resolver",
+            edits=(
+                GraphEdit(
+                    edit_id="e_mp3",
+                    operation="merge_parallel",
+                    target=copy_ids[0],
+                    secondary_target=copy_ids[1],
+                    parameters={"extra_targets": [copy_ids[2]]},
+                    reason="collapse 3 copies",
+                    confidence=0.9,
+                    model_id="r",
+                    model_version="1",
+                ),
+            ),
+        ),
+        dup3,
+    )
+    merged_uid = next(iter(merged.metadata["edit_provenance"]["unitig_parents"]))
+    merged_u = next(u for u in merged.unitigs if u.unitig_id == merged_uid)
+    assert set(sample_cids[:2]).issubset(set(merged_u.color_ids))
+    # B1 regression: both unrelated parallel links must still exist untouched!
+    link_ids = {lk.link_id for lk in merged.links}
+    assert "unrelated_p1" in link_ids
+    assert "unrelated_p2" in link_ids
