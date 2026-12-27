@@ -131,7 +131,7 @@ labels.node_colors                         # (num_nodes, len(gold.values)) uint8
 labels.edge_colors                         # CSR edge order of load_bench_cgt(bench_dir)
 ```
 
-`load_bench_gold_cgt` has the node and CSR edge order of `load_bench_cgt(bench_dir)`; a unitig's gold set is the union over its CFA members. It replaces `load_bench_cgt(bench_dir, namespaces=["taxon"])`, which no longer finds a `taxon` namespace. Use it for scoring only.
+`load_bench_gold_cgt` has the node and CSR edge order of `load_bench_cgt(bench_dir)`; a unitig's gold set is the union over its CFA members. It replaces `load_bench_cgt(bench_dir, namespaces=["taxon"])`, which no longer finds a `taxon` namespace. Use it for scoring only. To train and evaluate Contract 7 (`run_ds`) on a bench without leaking targets into graph files, call `load_bench_cgt_with_labels(bench_dir, gold_namespace=...)`: it joins `node_labels` and `metadata["node_class_names"]` in memory from `ground_truth/` while leaving `cfa/`, `cdbg/`, and `cgt/` untouched (#282).
 
 On the bubble benches `decaying` therefore leaks `composition` (or `kraken2` / `kaiju` when that layer was painted), not gold taxon. On `mock_bubble`, `mock_chain`, `bubble_reads_2`, and `synthetic_reads_2` it leaks `sample`.
 

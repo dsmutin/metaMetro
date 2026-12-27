@@ -298,3 +298,56 @@ def test_missing_dict_label_and_colour_values() -> None:
     graph.metadata["node_feature_names"] = ("only", "extra")
     with pytest.raises(ContractError, match="node_feature_names"):
         validate_cgt(graph)
+
+
+def test_load_bench_cgt_with_labels_runs_ds_without_disk_leakage(tmp_path: Path) -> None:
+    from metametro.bench import build, load_bench_cfa, load_bench_cgt, load_bench_cgt_with_labels
+    from metametro.bench.leakage import assert_no_target_leak
+
+    result = build("bubble_strain_2", outdir=tmp_path / "b")
+    plain_cgt = load_bench_cgt(result.outdir)
+    assert plain_cgt.node_labels is None
+    assert plain_cgt.node_features.shape[1] > 0
+    with pytest.raises(ContractError, match="DS requires node labels"):
+        run_ds(plain_cgt, epochs=2, seed=0)
+
+    labelled = load_bench_cgt_with_labels(result.outdir)
+    validate_cgt(labelled)
+    assert labelled.node_labels is not None
+    assert labelled.node_labels.shape == (labelled.num_nodes,)
+    assert labelled.node_labels.dtype == np.int64
+    assert labelled.metadata["gold_label_namespace"] == "taxon"
+    assert len(labelled.metadata["node_class_names"]) >= 2
+
+    ds_result = run_ds(labelled, epochs=5, seed=0)
+    preds = predictions_from_ds(ds_result)
+    assert len(preds) == labelled.num_nodes
+
+    # Disk artifacts remain free of gold labels.
+    assert not (result.outdir / "cgt" / "node_labels.npy").exists()
+    assert load_bench_cgt(result.outdir).node_labels is None
+    assert_no_target_leak(load_bench_cfa(result.outdir))
+
+
+def test_load_bench_cgt_with_labels_explicit_namespace_and_missing_gold(tmp_path: Path) -> None:
+    from metametro.bench import build, load_bench_cgt_with_labels
+
+    result = build("bubble_strain_2", outdir=tmp_path / "b")
+    labelled = load_bench_cgt_with_labels(result.outdir, gold_namespace="taxon", features=False)
+    assert labelled.node_features.shape == (labelled.num_nodes, 0)
+    assert labelled.node_labels is not None
+    ds_result = run_ds(labelled, epochs=3, seed=1)
+    assert ds_result["metadata"]["num_predictions"] == labelled.num_nodes
+
+    with pytest.raises(ContractError):
+        load_bench_cgt_with_labels(result.outdir, gold_namespace="missing_ns")
+
+
+def test_load_bench_cgt_with_labels_errors_when_bench_has_no_gold(tmp_path: Path) -> None:
+    from metametro.bench import build, load_bench_cgt_with_labels
+
+    result = build("bubble_strain_2", outdir=tmp_path / "b")
+    for path in (result.outdir / "ground_truth").glob("taxon_*"):
+        path.unlink()
+    with pytest.raises(ContractError, match="no gold labels"):
+        load_bench_cgt_with_labels(result.outdir)
