@@ -335,3 +335,120 @@ def _csr_links(cdbg):
     from metametro.converters.cdbg_to_cgt import csr_link_order
 
     return [(index, cdbg.links[index]) for index in csr_link_order(cdbg)]
+
+
+def test_duplicate_unitig_and_merge_parallel_are_reversible() -> None:
+    """duplicate_unitig + merge_parallel preserves topology, colours, and weighted policies (#1108)."""
+    from metametro.contracts.colouring import WEIGHTED_POLICY, paint_namespace
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.fixtures import mock_cfa
+
+    cfa = mock_cfa()
+    cfa = paint_namespace(cfa, namespace="coverage", node_values={row["node_id"]: ["cov"] for row in cfa.nodes})
+    cov_cid = next(int(r["color_id"]) for r in cfa.colors if r["namespace"] == "coverage")
+    cdbg = cfa_to_cdbg(cfa)
+    target = cdbg.unitigs[0]
+    cdbg.color_weights = [
+        {"target_type": "node", "target_id": target.members[0], "color_id": str(cov_cid), "weight": "0.8"}
+    ]
+    if cdbg.links:
+        link0 = cdbg.links[0]
+        if cov_cid not in link0.color_ids:
+            link0.color_ids = sorted(link0.color_ids + [cov_cid])
+        cdbg.color_weights.append(
+            {"target_type": "edge", "target_id": link0.link_id, "color_id": str(cov_cid), "weight": "0.6"}
+        )
+
+    dup_proposal = EditProposal(
+        proposal_id="dup_1",
+        source="repeat_resolver",
+        edits=(
+            GraphEdit(
+                edit_id="e_dup",
+                operation="duplicate_unitig",
+                target=target.unitig_id,
+                secondary_target=None,
+                parameters={"copies": 2, "policies": {"coverage": WEIGHTED_POLICY}},
+                reason="unroll 2x repeat",
+                confidence=0.95,
+                model_id="resolver",
+                model_version="1.0",
+            ),
+        ),
+    )
+    duped = apply_edit_proposal(dup_proposal, cdbg)
+    assert len(duped.unitigs) == len(cdbg.unitigs) + 1
+    dup_ids = [
+        uid for uid, parents in duped.metadata["edit_provenance"]["unitig_parents"].items() if parents == [target.unitig_id]
+    ]
+    assert len(dup_ids) == 2
+    # Weighted namespace ('coverage') splits proportionally: 0.8 -> 0.4, 0.4
+    dup_u_map = {u.unitig_id: u for u in duped.unitigs}
+    dup_m0 = [dup_u_map[uid].members[0] for uid in dup_ids]
+    dup_node_weights = {
+        r["target_id"]: float(r["weight"])
+        for r in (duped.color_weights or [])
+        if r["target_type"] == "node" and r["color_id"] == str(cov_cid)
+    }
+    assert all(abs(dup_node_weights[mid] - 0.4) < 1e-6 for mid in dup_m0)
+
+    merge_proposal = EditProposal(
+        proposal_id="merge_p_1",
+        source="repeat_resolver",
+        edits=(
+            GraphEdit(
+                edit_id="e_mp",
+                operation="merge_parallel",
+                target=dup_ids[0],
+                secondary_target=dup_ids[1],
+                parameters={"policies": {"coverage": WEIGHTED_POLICY}},
+                reason="collapse parallel copies",
+                confidence=0.95,
+                model_id="resolver",
+                model_version="1.0",
+            ),
+        ),
+    )
+    restored = apply_edit_proposal(merge_proposal, duped)
+    assert len(restored.unitigs) == len(cdbg.unitigs)
+    assert len(restored.links) == len(cdbg.links)
+    merged_uid = next(iter(restored.metadata["edit_provenance"]["unitig_parents"]))
+    merged_u = next(u for u in restored.unitigs if u.unitig_id == merged_uid)
+    assert merged_u.sequence == target.sequence
+    assert merged_u.color_ids == target.color_ids
+    # Weighted namespace ('coverage') merges in parallel by sum: 0.4 + 0.4 -> 0.8
+    restored_node_w = next(
+        float(r["weight"])
+        for r in (restored.color_weights or [])
+        if r["target_type"] == "node" and r["target_id"] == merged_u.members[0] and r["color_id"] == str(cov_cid)
+    )
+    assert abs(restored_node_w - 0.8) < 1e-6
+
+
+def test_merge_parallel_rejects_mismatched_sequences() -> None:
+    """merge_parallel rejects unitigs whose sequences differ (#1108)."""
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.fixtures import mock_cfa
+
+    cdbg = cfa_to_cdbg(mock_cfa())
+    u0, u1 = cdbg.unitigs[0], cdbg.unitigs[1]
+    assert u0.sequence != u1.sequence
+    bad = EditProposal(
+        proposal_id="bad_mp",
+        source="test",
+        edits=(
+            GraphEdit(
+                edit_id="e1",
+                operation="merge_parallel",
+                target=u0.unitig_id,
+                secondary_target=u1.unitig_id,
+                parameters={},
+                reason="invalid merge",
+                confidence=0.5,
+                model_id="m",
+                model_version="1",
+            ),
+        ),
+    )
+    with pytest.raises(ContractError, match="identical sequences"):
+        validate_edit_proposal(bad, cdbg)
