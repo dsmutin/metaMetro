@@ -64,3 +64,62 @@ def test_functional_unavailable_when_diamond_missing(tmp_path: Path, monkeypatch
     assert func_col.available(cfa, ctx) is False
     with pytest.raises(ContractError, match="diamond executable not found on PATH"):
         run_diamond_blastx(tmp_path / "q.fa", db, tmp_path / "out.tsv")
+
+
+def test_functional_output_passes_validate_cfa_dump_and_decaying(tmp_path: Path) -> None:
+    """#303 B1 regression: coloured CFA passes validate_cfa, dump_cfa, and downstream colour_decaying."""
+    from metametro.contracts.decaying import colour_decaying
+    from metametro.formats.cfa.io import dump_cfa, load_cfa
+    from metametro.formats.cfa.validator import validate_cfa
+
+    cfa = mock_cfa()
+    cdbg = cfa_to_cdbg(cfa)
+    u0 = cdbg.unitigs[0]
+    tsv = tmp_path / "hits.tsv"
+    tsv.write_text(
+        f"{u0.unitig_id}\tUniRef90_OK\t72.0\t40\t10\t0\t1\t120\t1\t40\t1e-12\t95.0\n"
+        f"{u0.unitig_id}\tUniRef90_BAD_EVAL\t99.0\t40\t0\t0\t1\t120\t1\t40\t0.5\t200.0\n"
+        f"{u0.unitig_id}\tUniRef90_BAD_PIDENT\t10.0\t40\t36\t0\t1\t120\t1\t40\t1e-30\t250.0\n",
+        encoding="utf-8",
+    )
+    coloured = colour_by_functional_annotation(cfa, hits_tsv=tsv, max_evalue=1e-5, min_pident=30.0)
+    # Must pass strict CFA 1.0 validation and round-trip dump/load
+    validate_cfa(coloured)
+    out_dir = tmp_path / "cfa_out"
+    dump_cfa(coloured, out_dir)
+    reloaded = load_cfa(out_dir)
+    validate_cfa(reloaded)
+    # Only UniRef90_OK survives evalue and pident filters (kills filter-removal mutations)
+    func_vals = [r["value"] for r in (reloaded.colors or []) if r["namespace"] == "functional"]
+    assert func_vals == ["UniRef90_OK"]
+    # Downstream decaying must succeed on top of functional colouring
+    decayed = colour_decaying(reloaded)
+    validate_cfa(decayed)
+
+
+def test_functional_error_paths_malformed_tsv_missing_db_and_nonzero_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#303: malformed TSV, missing DB, and non-zero diamond exit all raise ContractError."""
+    import subprocess
+
+    bad = tmp_path / "bad.tsv"
+    bad.write_text("u0\tUniRef90_1\t80.0\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="expected >= 12"):
+        parse_diamond_outfmt6(bad)
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/diamond" if name == "diamond" else shutil.which(name))
+    with pytest.raises(ContractError, match="database not found"):
+        run_diamond_blastx(tmp_path / "q.fa", tmp_path / "missing.dmnd", tmp_path / "out.tsv")
+
+    db = tmp_path / "ok.dmnd"
+    db.write_bytes(b"dmnd")
+    q = tmp_path / "q.fa"
+    q.write_text(">u0\nACGT\n", encoding="utf-8")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 2, stdout="", stderr="boom"),
+    )
+    with pytest.raises(ContractError, match="diamond blastx failed"):
+        run_diamond_blastx(q, db, tmp_path / "out.tsv")
