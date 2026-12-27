@@ -84,4 +84,7 @@ Report back with:
 
 ## Verified demonstration
 
-A real end-to-end demonstration comparing external `minimap2` against the built-in `metametro-ds` baseline is recorded in `docs/benchmarks/do-bench-demo-metrics.tsv`.
+A real end-to-end demonstration comparing external `kraken2` (v2.17.2, `k2_viral_20261022` database) against MetaMetro's built-in `metametro-ds` and `composition_kmeans` baselines on the same `phage_species_5_x10` benchmark (903 labelled unitigs, `assert_no_target_leak(cfa)` verified, scored with `metametro.bench.scoring.assembly_binning.universal.contig_f1.contig_f1` and species-level `node_accuracy`) is recorded in `docs/benchmarks/do-bench-demo-metrics.tsv`:
+
+- Command: `kraken2 --db <k2_viral_20261022> --threads 4 --output <outdir>/external/kraken2/unitigs.kraken --report <outdir>/external/kraken2/unitigs.kreport <bench>/cdbg/unitigs.fna` (taxids rolled up to species rank via `nodes.dmp`).
+- Side-by-side results on `phage_species_5_x10` (903 labelled unitigs): `kraken2` `contig_f1=0.6058`, `node_accuracy=0.5260` (475/903); `metametro-ds` `contig_f1=0.5437`, `node_accuracy=0.5437` (491/903); `composition_kmeans` `contig_f1=0.5161`.
