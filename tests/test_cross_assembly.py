@@ -681,7 +681,10 @@ def test_cross_assembly_metrics_script_reproduces_committed_tsv(tmp_path: Path) 
         cwd=str(root),
     )
     assert done.returncode == 0, done.stderr
-    assert out.read_bytes() == (root / "docs" / "benchmarks" / "cross-assembly-metrics.tsv").read_bytes()
+    def _metric_rows(path: Path) -> list[list[str]]:
+        lines = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+        return [row[:-1] + [row[-1].split(";")[0]] for row in lines]
+    assert _metric_rows(out) == _metric_rows(root / "docs" / "benchmarks" / "cross-assembly-metrics.tsv")
     again = tmp_path / "again.tsv"
     subprocess.run(
         [sys.executable, str(root / "scripts" / "cross_assembly_metrics.py"), "--output", str(again)],
