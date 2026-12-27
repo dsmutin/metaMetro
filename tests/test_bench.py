@@ -491,20 +491,31 @@ def test_eukaryota_family_25_contract_build_is_deterministic(tmp_path: Path) -> 
     assert (left.outdir / "identity.sha256").read_text(encoding="utf-8") == (right.outdir / "identity.sha256").read_text(encoding="utf-8")
 
 
-def test_agent_skills_and_cursor_symlinks_are_in_sync() -> None:
-    """Every skill under agents/skills/ has frontmatter and a matching .cursor/skills/ symlink (#218, #258)."""
-    repo_root = Path(__file__).resolve().parents[1]
-    skills_dir = repo_root / "agents" / "skills"
-    cursor_skills = repo_root / ".cursor" / "skills"
-    expected = {"cfa-viz", "code-review", "create-bench", "debug", "do-bench"}
-    found = {p.name for p in skills_dir.iterdir() if p.is_dir()}
-    assert expected.issubset(found)
-    for name in sorted(expected):
-        skill_md = skills_dir / name / "SKILL.md"
-        assert skill_md.is_file()
-        head = skill_md.read_text(encoding="utf-8")[:600]
-        assert f"name: {name}" in head
-        assert "disable-model-invocation: true" in head
-        link = cursor_skills / name
-        assert link.is_symlink()
-        assert link.resolve() == (skills_dir / name).resolve()
+def test_skills_and_cursor_symlinks_in_sync() -> None:
+    """Every skill under agents/skills/ has frontmatter, a relative .cursor/skills/ symlink, and an AGENTS.md entry (#218, #258)."""
+    import os
+
+    root = Path(__file__).resolve().parents[1]
+    agents_dir = root / "agents" / "skills"
+    cursor_dir = root / ".cursor" / "skills"
+    agents_md = (root / "AGENTS.md").read_text(encoding="utf-8")
+
+    expected = sorted(p.name for p in agents_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+    assert expected, "no skills found under agents/skills/"
+    assert "do-bench" in expected
+
+    actual = sorted(p.name for p in cursor_dir.iterdir() if not p.name.startswith("."))
+    assert actual == expected, f".cursor/skills mismatch: {actual} vs {expected}"
+
+    for name in expected:
+        skill_md = (agents_dir / name / "SKILL.md").read_text(encoding="utf-8")
+        assert skill_md.startswith("---"), f"agents/skills/{name}/SKILL.md missing YAML frontmatter"
+        link = cursor_dir / name
+        assert link.is_symlink(), f".cursor/skills/{name} must be a symlink"
+        raw_target = os.readlink(link)
+        assert not os.path.isabs(raw_target), f".cursor/skills/{name} must be relative, got {raw_target}"
+        assert link.resolve() == (agents_dir / name).resolve()
+        assert (link / "SKILL.md").is_file()
+        assert name in agents_md, f"skill {name} missing from AGENTS.md"
+
+

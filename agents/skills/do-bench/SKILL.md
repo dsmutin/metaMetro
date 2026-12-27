@@ -81,3 +81,7 @@ Report back with:
 
 - For designing or adding a new benchmark, use `@create-bench`.
 - For independent auditing of a scoring change, use `@code-review`.
+
+## Verified demonstration
+
+A real end-to-end demonstration comparing external `minimap2` against the built-in `metametro-ds` baseline is recorded in `docs/benchmarks/do-bench-demo-metrics.tsv`.

@@ -1,0 +1,3 @@
+benchmark	method	kind	tool_version	metric	value	details
+synthetic_reads_2	metax-profile	external	metax 2.1.4	taxon_recall	0.0000	detected=0/2;l1=1.0000
+bubble_strain_2	metametro-ds	builtin	0.41.0	node_accuracy	0.2500	correct=1/4
