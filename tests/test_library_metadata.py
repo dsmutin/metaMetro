@@ -1,4 +1,4 @@
-"""Tests for explicit library_id and technology metadata (#1361)."""
+"""Tests for library metadata (#1361), interleaved FASTQ, and read_id uniqueness (#1367)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from metametro.bench import (
     resolve,
 )
 from metametro.bench.spec import BenchSpec
-from metametro.contracts import load_read_metadata, simulate_metagenome
+from metametro.baseline import run_pipeline
+from metametro.contracts import deinterleave_fastq, load_read_metadata, read_fastq, simulate_metagenome
 from metametro.errors import ContractError
 from metametro.fixtures import synthetic_genomes
 from metametro.tables import read_tsv, read_yaml, write_tsv, write_yaml
@@ -200,3 +201,146 @@ def test_load_read_metadata_backwards_compatible_with_legacy_4_column_tsv(tmp_pa
             "technology": "",
         }
     ]
+
+
+def test_load_read_metadata_rejects_duplicate_and_empty_read_id(tmp_path: Path) -> None:
+    dup_path = tmp_path / "dup.tsv"
+    write_tsv(
+        dup_path,
+        ["read_id", "sample_id", "genome_id", "ambiguous"],
+        [
+            {"read_id": "r1", "sample_id": "s1", "genome_id": "g1", "ambiguous": "no"},
+            {"read_id": "r1", "sample_id": "s1", "genome_id": "g2", "ambiguous": "no"},
+        ],
+    )
+    with pytest.raises(ContractError, match="duplicate read_id: r1"):
+        load_read_metadata(dup_path)
+
+    empty_path = tmp_path / "empty.tsv"
+    write_tsv(
+        empty_path,
+        ["read_id", "sample_id", "genome_id", "ambiguous"],
+        [{"read_id": "  ", "sample_id": "s1", "genome_id": "g1", "ambiguous": "no"}],
+    )
+    with pytest.raises(ContractError, match="empty read_id"):
+        load_read_metadata(empty_path)
+
+
+def test_baseline_pipeline_rejects_duplicate_read_id_in_metadata(tmp_path: Path) -> None:
+    reads_dir = tmp_path / "reads"
+    reads_dir.mkdir()
+    (reads_dir / "reads.fastq").write_text(
+        "@r1\nAAAATTTTACGTACGT\n+\nIIIIIIIIIIIIIIII\n"
+        "@r2\nTTTTAAAAACGTACGT\n+\nIIIIIIIIIIIIIIII\n",
+        encoding="utf-8",
+    )
+    write_tsv(
+        reads_dir / "metadata.tsv",
+        ["read_id", "sample_id", "genome_id", "ambiguous"],
+        [
+            {"read_id": "r1", "sample_id": "s1", "genome_id": "g1", "ambiguous": "no"},
+            {"read_id": "r1", "sample_id": "s2", "genome_id": "g1", "ambiguous": "no"},
+        ],
+    )
+    with pytest.raises(ContractError, match="duplicate read_id: r1"):
+        run_pipeline(tmp_path, k=8, epochs=1)
+
+
+def test_deinterleave_fastq_splits_slash_mates_to_r1_r2(tmp_path: Path) -> None:
+    interleaved = tmp_path / "interleaved.fastq"
+    interleaved.write_text(
+        "@frag1/1\nACGTACGT\n+\nIIIIIIII\n"
+        "@frag1/2\nTGCATGCA\n+\nIIIIIIII\n"
+        "@frag2/1\nAAAACCCC\n+\nIIIIIIII\n"
+        "@frag2/2\nGGGGTTTT\n+\nIIIIIIII\n",
+        encoding="utf-8",
+    )
+    r1, r2 = deinterleave_fastq(interleaved, tmp_path / "out" / "R1.fastq", tmp_path / "out" / "R2.fastq")
+    assert read_fastq(r1) == [("frag1/1", "ACGTACGT"), ("frag2/1", "AAAACCCC")]
+    assert read_fastq(r2) == [("frag1/2", "TGCATGCA"), ("frag2/2", "GGGGTTTT")]
+
+
+def test_deinterleave_fastq_splits_illumina_comment_and_bare_mates(tmp_path: Path) -> None:
+    casava = tmp_path / "casava.fastq"
+    casava.write_text(
+        "@inst:1 1:N:0:ACT\nACGTACGT\n+\nIIIIIIII\n"
+        "@inst:1 2:N:0:ACT\nTGCATGCA\n+\nIIIIIIII\n",
+        encoding="utf-8",
+    )
+    r1, r2 = deinterleave_fastq(casava, tmp_path / "c1.fq", tmp_path / "c2.fq")
+    assert read_fastq(r1) == [("inst:1", "ACGTACGT")]
+    assert read_fastq(r2) == [("inst:1", "TGCATGCA")]
+
+    bare = tmp_path / "bare.fastq"
+    bare.write_text(
+        "@fragA\nACGTACGT\n+\nIIIIIIII\n"
+        "@fragA\nTGCATGCA\n+\nIIIIIIII\n",
+        encoding="utf-8",
+    )
+    b1, b2 = deinterleave_fastq(bare, tmp_path / "b1.fq", tmp_path / "b2.fq")
+    assert read_fastq(b1) == [("fragA", "ACGTACGT")]
+    assert read_fastq(b2) == [("fragA", "TGCATGCA")]
+
+
+def test_deinterleave_fastq_rejects_odd_mismatched_and_duplicate_fragments(tmp_path: Path) -> None:
+    odd = tmp_path / "odd.fastq"
+    odd.write_text("@frag1/1\nACGT\n+\nIIII\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="even number"):
+        deinterleave_fastq(odd, tmp_path / "r1.fq", tmp_path / "r2.fq")
+
+    mismatch = tmp_path / "mismatch.fastq"
+    mismatch.write_text(
+        "@frag1/1\nACGT\n+\nIIII\n"
+        "@frag2/2\nTGCA\n+\nIIII\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="mate pair mismatch"):
+        deinterleave_fastq(mismatch, tmp_path / "r1.fq", tmp_path / "r2.fq")
+
+    wrong_order = tmp_path / "wrong_order.fastq"
+    wrong_order.write_text(
+        "@frag1/2\nACGT\n+\nIIII\n"
+        "@frag1/1\nTGCA\n+\nIIII\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="expected mate 1 then mate 2"):
+        deinterleave_fastq(wrong_order, tmp_path / "r1.fq", tmp_path / "r2.fq")
+
+    dup_frag = tmp_path / "dup_frag.fastq"
+    dup_frag.write_text(
+        "@frag1/1\nACGT\n+\nIIII\n"
+        "@frag1/2\nTGCA\n+\nIIII\n"
+        "@frag1/1\nAAAA\n+\nIIII\n"
+        "@frag1/2\nTTTT\n+\nIIII\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="duplicate fragment id: frag1"):
+        deinterleave_fastq(dup_frag, tmp_path / "r1.fq", tmp_path / "r2.fq")
+
+    same_out = tmp_path / "same.fq"
+    with pytest.raises(ContractError, match="distinct paths"):
+        deinterleave_fastq(odd, same_out, same_out)
+
+
+def test_read_fastq_rejects_interleaved_by_default_and_allows_explicit_opt_in(tmp_path: Path) -> None:
+    interleaved = tmp_path / "interleaved.fastq"
+    interleaved.write_text(
+        "@frag1/1\nACGTACGT\n+\nIIIIIIII\n"
+        "@frag1/2\nTGCATGCA\n+\nIIIIIIII\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="interleaved FASTQ"):
+        read_fastq(interleaved)
+
+    records = read_fastq(interleaved, allow_interleaved=True)
+    assert records == [("frag1/1", "ACGTACGT"), ("frag1/2", "TGCATGCA")]
+
+
+def test_read_fastq_accepts_single_end_and_r1_only_files(tmp_path: Path) -> None:
+    r1_only = tmp_path / "R1.fastq"
+    r1_only.write_text(
+        "@frag1/1\nACGTACGT\n+\nIIIIIIII\n"
+        "@frag2/1\nTGCATGCA\n+\nIIIIIIII\n",
+        encoding="utf-8",
+    )
+    assert read_fastq(r1_only) == [("frag1/1", "ACGTACGT"), ("frag2/1", "TGCATGCA")]

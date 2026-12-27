@@ -134,34 +134,151 @@ def load_read_metadata(path: str | Path) -> list[dict[str, str]]:
     """Read ``reads/metadata.tsv`` with backwards compatibility for legacy 4-column tables (#1361).
 
     Legacy tables without ``library_id`` or ``technology`` columns load cleanly
-    with empty strings for those fields.
+    with empty strings for those fields. Every ``read_id`` must be non-empty
+    and unique within the table (#1367).
     """
     headers, rows = read_tsv(Path(path))
     required = ("read_id", "sample_id", "genome_id", "ambiguous")
     missing = [col for col in required if col not in headers]
     if missing:
         raise ContractError([f"{path} is missing required metadata columns: {', '.join(missing)}"])
+    seen_read_ids: set[str] = set()
     result: list[dict[str, str]] = []
     for row in rows:
+        read_id = row.get("read_id", "").strip()
+        if not read_id:
+            raise ContractError([f"{path} contains an empty read_id"])
+        if read_id in seen_read_ids:
+            raise ContractError([f"{path} contains duplicate read_id: {read_id}"])
+        seen_read_ids.add(read_id)
         entry = dict(row)
+        entry["read_id"] = read_id
         entry["library_id"] = row.get("library_id", "").strip()
         entry["technology"] = row.get("technology", "").strip()
         result.append(entry)
     return result
 
 
-def read_fastq(path: str | Path) -> list[tuple[str, str]]:
-    """Return ``(read_id, sequence)`` records from a FASTQ file."""
-    lines = [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+def _mate_info(header: str) -> tuple[str, int | None]:
+    """Return ``(fragment_id, mate_number)`` parsed from a FASTQ ``@`` header line."""
+    body = header[1:].strip()
+    parts = body.split(None, 1)
+    if not parts:
+        return ("", None)
+    token = parts[0]
+    comment = parts[1] if len(parts) > 1 else ""
+    if token.endswith("/1"):
+        return (token[:-2], 1)
+    if token.endswith("/2"):
+        return (token[:-2], 2)
+    if comment.startswith("1:"):
+        return (token, 1)
+    if comment.startswith("2:"):
+        return (token, 2)
+    return (token, None)
+
+
+def _looks_interleaved(headers: list[str]) -> bool:
+    """Detect interleaved paired-end FASTQ records from their ``@`` headers."""
+    if len(headers) < 2:
+        return False
+    parsed = [_mate_info(header) for header in headers]
+    for idx in range(0, len(parsed) - 1, 2):
+        (base1, mate1), (base2, mate2) = parsed[idx], parsed[idx + 1]
+        if base1 and base1 == base2 and mate1 == 1 and mate2 == 2:
+            return True
+    if len(parsed) % 2 == 0 and all(
+        base1 and base1 == base2 and mate1 is None and mate2 is None
+        for (base1, mate1), (base2, mate2) in zip(parsed[0::2], parsed[1::2])
+    ):
+        return True
+    return False
+
+
+def _read_fastq_raw(path: Path) -> list[tuple[str, str, str, str]]:
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if len(lines) % 4 != 0:
         raise ContractError([f"malformed FASTQ: {path}"])
-    records = []
+    raw_records: list[tuple[str, str, str, str]] = []
     for offset in range(0, len(lines), 4):
-        header = lines[offset]
-        if not header.startswith("@") or lines[offset + 2] != "+":
+        header, seq, plus, qual = lines[offset : offset + 4]
+        if not header.startswith("@") or not plus.startswith("+"):
             raise ContractError([f"malformed FASTQ record in {path}"])
-        records.append((header[1:].split()[0], lines[offset + 1].upper()))
-    return records
+        if not header[1:].strip():
+            raise ContractError([f"malformed FASTQ record in {path}"])
+        raw_records.append((header, seq, plus, qual))
+    return raw_records
+
+
+def deinterleave_fastq(
+    path: str | Path,
+    r1_out: str | Path,
+    r2_out: str | Path,
+) -> tuple[Path, Path]:
+    """Normalize an interleaved paired-end FASTQ into separate R1 and R2 files (#1367).
+
+    Validates that the input has an even number of 4-line FASTQ records, that
+    every adjacent pair shares the same base fragment id (with ``/1``+``/2``,
+    Illumina ``1:``+``2:`` comments, or identical bare ids), and that fragment
+    ids are unique across pairs.
+    """
+    src = Path(path)
+    out1 = Path(r1_out)
+    out2 = Path(r2_out)
+    if out1.resolve() == out2.resolve():
+        raise ContractError(["r1_out and r2_out must be distinct paths"])
+    raw = _read_fastq_raw(src)
+    if not raw:
+        raise ContractError([f"empty interleaved FASTQ: {src}"])
+    if len(raw) % 2 != 0:
+        raise ContractError([f"interleaved FASTQ must have an even number of records: {src}"])
+
+    r1_lines: list[str] = []
+    r2_lines: list[str] = []
+    seen_fragments: set[str] = set()
+    for idx in range(0, len(raw), 2):
+        rec1 = raw[idx]
+        rec2 = raw[idx + 1]
+        base1, mate1 = _mate_info(rec1[0])
+        base2, mate2 = _mate_info(rec2[0])
+        if not base1 or base1 != base2:
+            raise ContractError(
+                [f"interleaved FASTQ mate pair mismatch at record {idx // 2 + 1}: {rec1[0]} vs {rec2[0]}"]
+            )
+        if (mate1 is not None or mate2 is not None) and (mate1 != 1 or mate2 != 2):
+            raise ContractError(
+                [f"interleaved FASTQ expected mate 1 then mate 2 at record {idx // 2 + 1}: {rec1[0]} vs {rec2[0]}"]
+            )
+        if base1 in seen_fragments:
+            raise ContractError([f"interleaved FASTQ contains duplicate fragment id: {base1}"])
+        seen_fragments.add(base1)
+        r1_lines.extend(rec1)
+        r2_lines.extend(rec2)
+
+    out1.parent.mkdir(parents=True, exist_ok=True)
+    out2.parent.mkdir(parents=True, exist_ok=True)
+    out1.write_text("\n".join(r1_lines) + "\n", encoding="utf-8")
+    out2.write_text("\n".join(r2_lines) + "\n", encoding="utf-8")
+    return out1, out2
+
+
+def read_fastq(path: str | Path, *, allow_interleaved: bool = False) -> list[tuple[str, str]]:
+    """Return ``(read_id, sequence)`` records from a FASTQ file.
+
+    Interleaved paired-end FASTQ files are rejected by default (#1367);
+    normalize them to R1/R2 with :func:`deinterleave_fastq` before passing them
+    to downstream contracts, or set ``allow_interleaved=True`` explicitly.
+    """
+    src = Path(path)
+    raw = _read_fastq_raw(src)
+    if not allow_interleaved and _looks_interleaved([rec[0] for rec in raw]):
+        raise ContractError(
+            [
+                f"interleaved FASTQ is not supported directly: {src}; "
+                "normalize to R1/R2 with deinterleave_fastq first"
+            ]
+        )
+    return [(header[1:].split()[0], seq.upper()) for header, seq, _, _ in raw]
 
 
 def dbg_from_sequences(
