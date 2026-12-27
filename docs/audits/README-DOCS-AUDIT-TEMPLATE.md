@@ -7,7 +7,7 @@ Use this template for periodic claim-by-claim audits comparing `README.md`, `CON
 - [ ] `README.md` (formats, contracts, install/pins, external tools list, examples, CLI commands, mandatory/optional test counts, scoring)
 - [ ] `CONTRIBUTING.md` (setup, test tiers, example CI exclusions, `todo.md` policy)
 - [ ] `pyproject.toml` and `environment.yml` / `environment-pyg.yml`
-- [ ] `.github/workflows/ci.yml` and `.github/workflows/full-tests.yml`
+- [ ] `.github/workflows/required-tests.yml` and `.github/workflows/full-tests.yml`
 - [ ] `docs/formats.md`, `docs/contracts.md`, `docs/implementation.md`, `docs/manifest.md`, `docs/benchmarks.md`
 - [ ] `cite/tools.bib`
 - [ ] `metaMetro.wiki/*.md` (`Installation.md`, `Formats.md`, `Contracts.md`, `Colouring.md`, `Benchmarks.md`, `Testing.md`, `Examples.md`)
