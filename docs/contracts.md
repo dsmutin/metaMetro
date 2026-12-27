@@ -7,7 +7,9 @@ Each stage is a contract. The implementation underneath it is not. Contract vers
 | 1 genome → metagenome | `genome_to_metagenome` | 1.0 | Biological simulation |
 | 2 metagenome → graph | `metagenome_to_graph` | 1.0 | Graph construction |
 | 3 graph → CFA | `graph_to_cfa` | 1.0 | Canonical representation |
+| 3a CFA augmentation (assembly-on-assembly) | `augment_cfa` | 1.0 | Augment a base CFA with additional assemblies/alignments |
 | 4 CFA colouring | `colour_cfa` | 1.0 | Colour layers on CFA |
+| 4a Edge colouring (sub-contract of 4) | `edge_colouring` | 1.0 | Derive CFA edge colours from vertex colours |
 | 5 CFA → CDBG | `cfa_to_cdbg` | 1.0 | Compaction |
 | 6 CDBG → CGT | `cdbg_to_cgt` | 1.0 | Tensorization |
 | 7 DS on CGT | `ds_on_cgt` | 1.0 | Graph analysis |
@@ -36,7 +38,7 @@ metadata.tsv          # read_id, sample_id, library_id, technology, genome_id, a
 ground_truth/read_to_genome.tsv
 ```
 
-`sample_id` identifies the biological sample; `library_id` and `technology` (e.g. `illumina`, `ont`, `synthetic`) distinguish libraries from the same sample such as hybrid ONT + Illumina benches (#1361). `load_read_metadata` reads both the 6-column table and legacy 4-column `metadata.tsv` files (defaulting missing `library_id`/`technology` to empty strings). `ground_truth/read_to_genome.tsv` keeps the 4-column scoring schema (`read_id`, `sample_id`, `genome_id`, `ambiguous`). `ambiguous=yes` is required when a read cannot be tied to one genome. The in-process mock never emits ambiguous reads: each read is sliced from one genome. The external baseline is `samovar generate` (InSilicoSeq). See `samovar_generate_command`.
+`sample_id` identifies the biological sample; `library_id` and `technology` (e.g. `illumina`, `ont`, `synthetic`) distinguish libraries from the same sample such as hybrid ONT + Illumina benches (#1361). `load_read_metadata` reads both the 6-column table and legacy 4-column `metadata.tsv` files (defaulting missing `library_id`/`technology` to empty strings). `ground_truth/read_to_genome.tsv` keeps the 4-column scoring schema (`read_id`, `sample_id`, `genome_id`, `ambiguous`). `ambiguous=yes` is required when a read cannot be tied to one genome. The in-process mock never emits ambiguous reads: each read is sliced from one genome. `read_id` values in `metadata.tsv` must be non-empty and unique (`load_read_metadata` rejects empty or duplicate ids, #1367). Interleaved paired-end FASTQ files are rejected by `read_fastq` by default; normalize them to separate R1/R2 files with `deinterleave_fastq` before downstream contracts (#1367). The external baseline is `samovar generate` (InSilicoSeq). See `samovar_generate_command`.
 
 The mock uses two genomes that share `ACGTACGTACGTACGT` and differ in both flanks, with more than one read count per sample.
 
@@ -57,6 +59,15 @@ Breaking: losing sequences, connectivity, or unique ids. Adding coverage or swap
 Input: any graph that already satisfies Contract 2. Output: the minimal CFA directory (`metadata.yaml`, `nodes.fna`, `nodes.tsv`, `edges.tsv`). CFA ids are the semantic ids. A backend id that differs from the CFA id must be stored beside it; the minimal de Bruijn builder uses the CFA id as the only id, so no extra map is written.
 
 Breaking: changing what `node_id` means, dropping sequence, or making the topology unrecoverable. New optional columns are non-breaking.
+
+### Contract 3a — CFA augmentation / assembly-on-assembly (`augment_cfa` 1.0)
+
+`augment_cfa` (#304) augments a base CFA (e.g. a short-read de Bruijn assembly) with one or more additional assemblies or alignment artifacts (e.g. long-read metaFlye/metaMDBG contigs, OLC graphs, or read-to-graph alignments) without introducing a fourth graph format.
+
+- **Input:** a valid base CFA + one or more additional assembly graphs/FASTA contigs or alignment tables (GFA/FASTA/PAF/GAF).
+- **Output:** a new valid CFA (schema `1.0`) whose `metadata.json` records `contract: "augment_cfa"`, `contract_version: "1.0"`, `parent_graph_id` (pointing at the base CFA's `graph_id`), and `added_assemblies` (source name, assembler/aligner, version/parameters). Base nodes and edges keep stable ids; added nodes, bridging edges, and source colour layers use non-gold namespaces (such as `assembly_source` or `long_read_bridge`).
+- **Non-leakage invariant:** `augment_cfa` never reads `ground_truth/` and never writes into `GOLD_NAMESPACES` (`taxon`, `genome`, `ground_truth`, `gold`). Every output CFA must pass both `validate_cfa` and `assert_no_target_leak`.
+- **Breaking:** mutating the base CFA in place, dropping `parent_graph_id` or assembly provenance, or writing gold/target labels into the augmented CFA. Adding new alignment/bridging methods or non-gold colour namespaces is non-breaking.
 
 ## Contract 4 — colouring
 
@@ -105,6 +116,29 @@ Every colouring namespace declares a `ColouringPolicy(value_kind, split, merge_p
 - `split`: `copy` (categorical/discrete) or `proportional` (weighted only, via `apply_split`).
 - `merge_parallel` / `merge_adjacent`: pluggable merge strategy names resolved through `register_merge_strategy` / `get_merge_strategy` / `apply_merge` (built-in strategies cannot be overwritten or removed). Built-in defaults are `union` for categorical and discrete namespaces, and `sum` (parallel repeat instances) / `length_weighted_mean` (adjacent unitigs) for weighted namespaces; callers can register and pass custom strategies (for example Bayesian combiners).
 
+### Sub-contract 4b — colouring by another assembly (assembly-on-assembly evidence, #304)
+
+Colouring a base CFA by alignments from a second assembly (for example, mapping long-read metaFlye/metaMDBG contigs onto a short-read MEGAHIT CFA) is a sub-kind of Contract 4: **topology, node ids, edge ids, and sequences do not change** (contrast with Contract 3a `augment_cfa`, which may add bridging edges/nodes and emit a new CFA graph).
+
+- **Evidence namespaces & defaults:**
+  - Default continuous gradient: `evidence_cov_frac` (fraction of the base node covered by evidence alignments, in `[0, 1]`).
+  - Default discretization into `evidence_support`: `0.0` → `none`, `(0.0, 0.25)` → `low`, `[0.25, 0.75)` → `mid`, `[0.75, 1.0]` → `high`.
+  - `assembly_source` labels each base node/edge with the base label, evidence label, or `both`; `both` is assigned whenever a base element has non-zero evidence support (`evidence_cov_frac > 0` or confirmed edge alignment).
+  - `evidence_group` records the evidence contig/component group id; `evidence_edge` records direct edge alignment status (`confirmed` or `bridged`).
+- **Alignment with `#253` (`edge_colouring`, sub-contract 4a):** `evidence_edge` records direct alignment evidence on edges in its own namespace and is never overwritten by `edge_colouring` (`edge_average` / `edge_decaying`), which runs last in the colouring registry and derives `<source_namespace>:<value>` edge colours from non-gold vertex colour layers (including `evidence_support` / `assembly_source`).
+- **Transfer to CDBG and CGT:** continuous CFA node columns (`evidence_cov_frac`, `evidence_identity`, `evidence_depth`) transfer into the CDBG columnar annotation sidecar via `transfer_annotations` and `aggregate_annotations` using length-weighted `weighted_mean`. Into CGT, continuous gradients travel as `node_annotation` sidecar channels (preserving float32 precision), while discretized `evidence_support` / `evidence_edge` / `assembly_source` travel in `node_colors` / `edge_colors` (and optional `node_color_weights` / `edge_color_weights` in `[0, 1]` when a downstream model explicitly requests weighted colour channels).
+- **Non-leakage:** never reads `ground_truth/` or writes `GOLD_NAMESPACES`; passes `validate_cfa` and `assert_no_target_leak`.
+
+### Sub-contract 4a — edge colouring from vertex colours (`edge_colouring` 1.0)
+
+`edge_colouring` is a sub-contract of Contract 4 (`metametro.contracts.edge_colouring`, #253): it derives CFA edge colour sets from incident non-gold vertex colour layers without changing node ids, edge ids, sequences, or topology.
+
+- **Input:** a valid CFA whose vertices carry one or more non-gold colour namespaces (gold namespaces declared in `GOLD_NAMESPACES` / `BenchSpec.gold_namespaces` are never read).
+- **Output:** a CFA with edge `color_set` written via `colour_cfa(..., target=("edge",))` / `paint_namespace` under the method's own namespace (`edge_average` or `edge_decaying`); vertex colour sets are untouched. Values are formatted `<source_namespace>:<value>` so colours from different vertex namespaces never collide.
+- **Binarization rule:** each endpoint contributes a normalized per-namespace probability distribution over its vertex colours (uniform across the endpoint's colours, or weighted when `color_weights` are present). `mode="average"` averages the `source` and `target` distributions and keeps every colour with mass `>= threshold` (default `0.5`, no argmax fallback — two distinct single-label endpoints each have mass `0.5` and both are kept at `0.5`). `mode="intersection"` keeps colours present on both endpoints.
+- **Registry order:** edge colouring methods (`edge_average`, then `edge_decaying`) are registered and executed **last** in `metametro.bench.colourings`, after all vertex colourings and `decaying`, so they see the final non-gold vertex colour layers.
+- **Breaking:** mutating vertex colours or graph topology, reading gold namespaces, or writing into an existing vertex namespace. Adding new edge-derivation methods under fresh namespaces is non-breaking.
+
 ## Contract 5 — CFA → CDBG
 
 Input: CFA sequences, topology, and colours when they exist. An uncoloured CFA may produce an uncoloured CDBG. `graph_type` may be `de_bruijn` or any other declared type (`repeat`, `lca`, and so on).
@@ -116,6 +150,13 @@ Preserved: nucleotide content (under the overlap rule), connectivity (internal e
 Since #1359, `cfa_to_cdbg` carries declared numeric CFA columns into the sidecar under namespace `cfa`, without aggregation, and `cdbg_to_cfa` writes them back. After compaction, `transfer_annotations` may store selected columns on the optional sidecar: a CFA node value stays an `internal_node` row keyed by that CFA id, and a CFA edge value stays an `internal_edge` row or an `edge` row (a CDBG link). `aggregate_annotations` writes a unitig-level row only for an explicit policy (`mean`, `sum`, `min`, `max`, `median`, `weighted_mean`, `union`, `majority`, `keep_per_member`). `weighted_mean` uses member sequence lengths unless the caller passes weights. A missing value raises `ContractError` and is not imputed. Every layer records source, method, version, parameters, parent graph id, and parent schema and contract versions. The sidecar is optional files, so schema 1.0 and this contract stay 1.0.
 
 Breaking: dropping the mapping, sequences, or colours, or changing the compaction rule without a schema bump. Another backend is non-breaking. Optional annotation files are non-breaking.
+
+### Repeat unrolling and parallel collapse (`duplicate_unitig`, `merge_parallel`, #1108)
+
+CDBG edit proposals (`metametro.edits`) support reversible repeat unrolling and parallel collapse without altering CFA schema invariants:
+
+- `duplicate_unitig(target, parameters={copies, shares?, new_unitig_ids?, policies?})`: replaces `target` with `copies >= 2` parallel unitig instances with fresh CFA member ids, internal edge ids, and duplicated incident links, recording `unitig_parents` and `link_parents` in `edit_provenance`. Colour sets and `color_weights` follow each namespace's `ColouringPolicy.split` (`copy` for categorical/discrete, `proportional` for weighted).
+- `merge_parallel(target, secondary_target, parameters={extra_targets?, merged_id?, policies?})`: collapses 2+ parallel unitigs with identical sequences, CFA member lengths, and internal overlaps back into one unitig, taking the union of `color_ids`, merging `color_weights` via `ColouringPolicy.merge_parallel` (`sum` for weighted, `union` for categorical/discrete), and deduplicating **only** links incident to the merged unitigs (unrelated parallel links elsewhere in the graph remain untouched).
 
 ## Contract 6 — CDBG → CGT
 
@@ -186,3 +227,7 @@ Pass `--input <path>` (a FASTA genome directory, a reads directory, or a FASTQ f
 Non-breaking additions: optional metadata, optional features, annotation namespaces, and new backends that honour the same contract version.
 
 Breaking changes bump that contract's schema to `2.0` and ship a conversion. Package `VERSION` still moves on its own (feature → minor, fix → patch, release → major) and is not a substitute for `schema_version`.
+
+### Functional annotation colouring (`functional`, #303)
+
+`metametro.contracts.functional.colour_by_functional_annotation` compacts a CFA graph to CDBG unitigs, runs DIAMOND `blastx` (`--outfmt 6`) against a user-supplied protein database (e.g. UniRef90/Swiss-Prot) or reads a precomputed 12-column TSV (`BuildContext.functional_hits_tsv`), projects categorical hit labels back to CFA nodes via `cdbg.mapping` in the non-gold `functional` namespace, and stores numeric `functional_bitscore` and `functional_pident` in `nodes.tsv` (declared in `metadata.features`). Registered in `metametro.bench.colourings` strictly before `decaying`; `diamond` is discovered on `PATH` (not bundled in `environment.yml`) and marks the colouring unavailable when absent.

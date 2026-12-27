@@ -17,7 +17,15 @@ from typing import Any
 
 from metametro.errors import ContractError
 from metametro.formats.cdbg.annotations import annotate_cdbg
-from metametro.formats.cdbg.model import Cdbg, Link, Unitig
+from metametro.contracts.color_weights import format_weight
+from metametro.contracts.colouring import (
+    ColouringPolicy,
+    WEIGHTED_POLICY,
+    apply_merge,
+    apply_split,
+    namespace_policy,
+)
+from metametro.formats.cdbg.model import Cdbg, Link, NodeMap, Unitig
 from metametro.formats.cdbg.sequence import junction_overlaps, split_unitig
 from metametro.formats.cdbg.validator import validate_cdbg
 from metametro.formats.cfa.model import ORIENTATIONS
@@ -27,6 +35,8 @@ OPERATIONS = frozenset(
     {
         "split_unitig",
         "merge_unitigs",
+        "duplicate_unitig",
+        "merge_parallel",
         "remove_node",
         "remove_edge",
         "add_edge",
@@ -161,6 +171,10 @@ def apply_edit_proposal(proposal: EditProposal, cdbg: Cdbg) -> Cdbg:
             _split_unitig(edited, proposal, edit)
         elif edit.operation == "merge_unitigs":
             _merge_unitigs(edited, proposal, edit)
+        elif edit.operation == "duplicate_unitig":
+            _duplicate_unitig(edited, proposal, edit)
+        elif edit.operation == "merge_parallel":
+            _merge_parallel(edited, proposal, edit)
         elif edit.operation == "add_edge":
             _add_edge(edited, proposal, edit)
     for edit in proposal.edits:
@@ -205,6 +219,11 @@ def _proposal_errors(proposal: EditProposal, cdbg: Cdbg) -> list[str]:
             _claim(consumed_unitigs, edit.target, edit.edit_id, errors)
             if edit.secondary_target:
                 _claim(consumed_unitigs, edit.secondary_target, edit.edit_id, errors)
+        elif edit.operation == "duplicate_unitig":
+            _claim(consumed_unitigs, edit.target, edit.edit_id, errors)
+        elif edit.operation == "merge_parallel":
+            for target_id in _parallel_targets(edit):
+                _claim(consumed_unitigs, target_id, edit.edit_id, errors)
         elif edit.operation == "remove_node":
             _claim(consumed_unitigs, edit.target, edit.edit_id, errors)
     for edit in proposal.edits:
@@ -317,6 +336,10 @@ def _target_errors(
         errors.extend(_split_errors(cdbg, unitig, edit))
     elif edit.operation == "merge_unitigs":
         errors.extend(_merge_errors(cdbg, edit, unitigs, links))
+    elif edit.operation == "duplicate_unitig":
+        errors.extend(_duplicate_errors(cdbg, edit, unitigs))
+    elif edit.operation == "merge_parallel":
+        errors.extend(_merge_parallel_errors(cdbg, edit, unitigs))
     elif edit.operation == "remove_node":
         if edit.target not in unitigs:
             return [f"nonexistent target: {edit.target}"]
@@ -1058,3 +1081,389 @@ def _fresh_id(cdbg: Cdbg, base: str) -> str:
 
 def _added_link_id(proposal: EditProposal, edit: GraphEdit) -> str:
     return f"l_{proposal.proposal_id}_{edit.edit_id}"
+
+
+def _parallel_targets(edit: GraphEdit) -> list[str]:
+    targets: list[str] = [edit.target]
+    if edit.secondary_target is not None:
+        targets.append(edit.secondary_target)
+    extra = edit.parameters.get("extra_targets")
+    if isinstance(extra, list):
+        for item in extra:
+            if isinstance(item, str) and item != "":
+                targets.append(item)
+    return targets
+
+
+def _duplicate_errors(cdbg: Cdbg, edit: GraphEdit, unitigs: dict[str, Unitig]) -> list[str]:
+    errors: list[str] = []
+    if edit.target not in unitigs:
+        return [f"nonexistent target: {edit.target}"]
+    copies = edit.parameters.get("copies", 2)
+    if isinstance(copies, bool) or not isinstance(copies, int) or copies < 2:
+        errors.append(f"edit {edit.edit_id} copies must be an integer >= 2")
+        return errors
+    shares = edit.parameters.get("shares")
+    if shares is not None:
+        if not isinstance(shares, list) or len(shares) != copies:
+            errors.append(f"edit {edit.edit_id} shares must be a list of length {copies}")
+        elif any(isinstance(v, bool) or not isinstance(v, (int, float)) or float(v) < 0.0 for v in shares):
+            errors.append(f"edit {edit.edit_id} shares must be non-negative numbers")
+        elif sum(float(v) for v in shares) <= 0.0:
+            errors.append(f"edit {edit.edit_id} shares must sum to > 0")
+    new_ids = edit.parameters.get("new_unitig_ids")
+    if new_ids is not None:
+        if not isinstance(new_ids, list) or len(new_ids) != copies:
+            errors.append(f"edit {edit.edit_id} new_unitig_ids must have length {copies}")
+        elif any(not isinstance(item, str) or item == "" for item in new_ids) or len(set(new_ids)) != copies:
+            errors.append(f"edit {edit.edit_id} new_unitig_ids must be distinct non-empty strings")
+        elif any(item in unitigs and item != edit.target for item in new_ids):
+            errors.append(f"edit {edit.edit_id} new_unitig_ids collides with an existing unitig")
+    return errors
+
+
+def _merge_parallel_errors(cdbg: Cdbg, edit: GraphEdit, unitigs: dict[str, Unitig]) -> list[str]:
+    errors: list[str] = []
+    if edit.secondary_target is None or edit.secondary_target == "":
+        return [f"edit {edit.edit_id} merge_parallel requires secondary_target"]
+    extra = edit.parameters.get("extra_targets")
+    if extra is not None and (
+        not isinstance(extra, list) or any(not isinstance(item, str) or item == "" for item in extra)
+    ):
+        return [f"edit {edit.edit_id} extra_targets must be a list of non-empty strings"]
+    targets = _parallel_targets(edit)
+    if len(set(targets)) != len(targets):
+        errors.append(f"edit {edit.edit_id} merge_parallel targets must be distinct")
+        return errors
+    missing = [tid for tid in targets if tid not in unitigs]
+    if missing:
+        return [f"nonexistent target: {tid}" for tid in missing]
+    instances = [unitigs[tid] for tid in targets]
+    first = instances[0]
+    by_node = {row.cfa_node_id: row for row in cdbg.mapping}
+    first_lengths = [by_node[m].length for m in first.members]
+    first_overlaps = junction_overlaps(first, cdbg.k)
+    for other in instances[1:]:
+        if other.sequence != first.sequence:
+            errors.append(
+                f"edit {edit.edit_id} merge_parallel requires identical sequences ({first.unitig_id} vs {other.unitig_id})"
+            )
+            break
+        if len(other.members) != len(first.members) or [by_node[m].length for m in other.members] != first_lengths:
+            errors.append(
+                f"edit {edit.edit_id} merge_parallel requires matching CFA member lengths ({first.unitig_id} vs {other.unitig_id})"
+            )
+            break
+        if junction_overlaps(other, cdbg.k) != first_overlaps:
+            errors.append(
+                f"edit {edit.edit_id} merge_parallel requires matching internal overlaps ({first.unitig_id} vs {other.unitig_id})"
+            )
+            break
+    merged_id = edit.parameters.get("merged_id")
+    if merged_id is not None:
+        if not isinstance(merged_id, str) or merged_id == "":
+            errors.append(f"edit {edit.edit_id} merged_id must be a non-empty string")
+        elif merged_id in unitigs and merged_id not in set(targets):
+            errors.append(f"edit {edit.edit_id} merged_id {merged_id} already exists")
+    return errors
+
+
+def _color_namespace_map(cdbg: Cdbg) -> dict[int, str]:
+    mapping: dict[int, str] = {}
+    for row in cdbg.colors or []:
+        cid_text = str(row.get("color_id", "")).strip()
+        if cid_text.isdigit():
+            mapping[int(cid_text)] = str(row.get("namespace", "")).strip()
+    return mapping
+
+
+def _fresh_member_id(cdbg: Cdbg, base: str, extra_taken: set[str]) -> str:
+    taken = {row.cfa_node_id for row in cdbg.mapping} | extra_taken
+    candidate = base
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    extra_taken.add(candidate)
+    return candidate
+
+
+def _fresh_edge_id(cdbg: Cdbg, base: str, extra_taken: set[str]) -> str:
+    taken = {link.link_id for link in cdbg.links} | extra_taken
+    for u in cdbg.unitigs:
+        taken.update(u.internal_edge_ids)
+    candidate = base
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    extra_taken.add(candidate)
+    return candidate
+
+
+
+def _policy_for_namespace(cdbg: Cdbg, edit: GraphEdit, ns: str) -> ColouringPolicy:
+    overrides = edit.parameters.get("policies")
+    if isinstance(overrides, dict) and ns in overrides and isinstance(overrides[ns], ColouringPolicy):
+        return overrides[ns]
+    return namespace_policy(ns) if ns else namespace_policy("taxon")
+
+
+def _split_weight_rows(
+    cdbg: Cdbg,
+    edit: GraphEdit,
+    target_type: str,
+    old_id: str,
+    new_ids: list[str],
+    shares: list[float] | None,
+    ns_by_color: dict[int, str],
+) -> None:
+    if cdbg.color_weights is None:
+        return
+    kept: list[dict[str, str]] = []
+    added: list[dict[str, str]] = []
+    for row in cdbg.color_weights:
+        if str(row.get("target_type", "")).strip() == target_type and str(row.get("target_id", "")).strip() == old_id:
+            cid = int(str(row["color_id"]).strip())
+            weight = float(str(row["weight"]).strip())
+            policy = _policy_for_namespace(cdbg, edit, ns_by_color.get(cid, ""))
+            parts = apply_split(policy, weight, parts=len(new_ids), fractions=shares)
+            for new_id, part in zip(new_ids, parts):
+                val = max(0.0, min(1.0, float(part)))
+                added.append(
+                    {
+                        "target_type": target_type,
+                        "target_id": new_id,
+                        "color_id": str(cid),
+                        "weight": format_weight(val),
+                    }
+                )
+        else:
+            kept.append(row)
+    cdbg.color_weights = kept + added
+
+
+def _merge_weight_rows(
+    cdbg: Cdbg,
+    edit: GraphEdit,
+    target_type: str,
+    old_ids: list[str],
+    new_id: str,
+    ns_by_color: dict[int, str],
+) -> None:
+    if cdbg.color_weights is None:
+        return
+    old_set = set(old_ids)
+    by_color: dict[int, list[float]] = {}
+    kept: list[dict[str, str]] = []
+    for row in cdbg.color_weights:
+        if str(row.get("target_type", "")).strip() == target_type and str(row.get("target_id", "")).strip() in old_set:
+            cid = int(str(row["color_id"]).strip())
+            by_color.setdefault(cid, []).append(float(str(row["weight"]).strip()))
+        else:
+            kept.append(row)
+    added: list[dict[str, str]] = []
+    for cid in sorted(by_color):
+        vals = by_color[cid]
+        policy = _policy_for_namespace(cdbg, edit, ns_by_color.get(cid, ""))
+        if policy.merge_parallel == "union":
+            merged_val = max(vals)
+        else:
+            merged_val = float(apply_merge(policy, vals, mode="parallel"))
+        merged_val = max(0.0, min(1.0, merged_val))
+        added.append(
+            {
+                "target_type": target_type,
+                "target_id": new_id,
+                "color_id": str(cid),
+                "weight": format_weight(merged_val),
+            }
+        )
+    cdbg.color_weights = kept + added
+
+
+def _duplicate_unitig(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None:
+    unitig = _unitig(cdbg, edit.target)
+    copies = int(edit.parameters.get("copies", 2))
+    shares_raw = edit.parameters.get("shares")
+    shares = [float(v) for v in shares_raw] if shares_raw is not None else None
+    ns_by_color = _color_namespace_map(cdbg)
+    by_node = {row.cfa_node_id: row for row in cdbg.mapping}
+    overlaps = junction_overlaps(unitig, cdbg.k)
+    requested_ids = edit.parameters.get("new_unitig_ids")
+
+    taken_members: set[str] = set()
+    taken_edges: set[str] = set()
+    new_unitigs: list[Unitig] = []
+    new_mappings: list[NodeMap] = []
+    member_copies: list[list[str]] = [[] for _ in unitig.members]
+    edge_copies: list[list[str]] = [[] for _ in unitig.internal_edge_ids]
+
+    for k in range(copies):
+        new_uid = (
+            str(requested_ids[k])
+            if requested_ids is not None
+            else _fresh_id(cdbg, f"u_{proposal.proposal_id}_{edit.edit_id}_c{k}")
+        )
+        copy_members: list[str] = []
+        for ordinal, orig_m in enumerate(unitig.members):
+            orig_row = by_node[orig_m]
+            new_m = _fresh_member_id(cdbg, f"{orig_m}__dup{k}", taken_members)
+            copy_members.append(new_m)
+            member_copies[ordinal].append(new_m)
+            new_mappings.append(
+                NodeMap(
+                    cfa_node_id=new_m,
+                    unitig_id=new_uid,
+                    ordinal=ordinal,
+                    length=orig_row.length,
+                    color_ids=list(orig_row.color_ids),
+                )
+            )
+        copy_edges: list[str] = []
+        for idx, orig_e in enumerate(unitig.internal_edge_ids):
+            new_e = _fresh_edge_id(cdbg, f"{orig_e}__dup{k}", taken_edges)
+            copy_edges.append(new_e)
+            edge_copies[idx].append(new_e)
+        new_unitigs.append(
+            Unitig(
+                unitig_id=new_uid,
+                sequence=unitig.sequence,
+                members=copy_members,
+                color_ids=list(unitig.color_ids),
+                internal_edge_ids=copy_edges,
+                internal_edge_colors=[list(c) for c in unitig.internal_edge_colors],
+                internal_overlaps=list(overlaps),
+            )
+        )
+
+    orig_members_set = set(unitig.members)
+    cdbg.unitigs = [item for item in cdbg.unitigs if item.unitig_id != unitig.unitig_id] + new_unitigs
+    cdbg.mapping = [row for row in cdbg.mapping if row.cfa_node_id not in orig_members_set] + new_mappings
+
+    for orig_m, copies_m in zip(unitig.members, member_copies):
+        _split_weight_rows(cdbg, edit, "node", orig_m, copies_m, shares, ns_by_color)
+    for orig_e, copies_e in zip(unitig.internal_edge_ids, edge_copies):
+        _split_weight_rows(cdbg, edit, "edge", orig_e, copies_e, shares, ns_by_color)
+
+    provenance = cdbg.metadata["edit_provenance"]
+    for u in new_unitigs:
+        provenance["unitig_parents"][u.unitig_id] = [unitig.unitig_id]
+
+    new_links: list[Link] = []
+    for link in cdbg.links:
+        if link.source != unitig.unitig_id and link.target != unitig.unitig_id:
+            new_links.append(link)
+            continue
+        link_copy_ids: list[str] = []
+        for k, u in enumerate(new_unitigs):
+            new_lid = _fresh_edge_id(cdbg, f"{link.link_id}__dup{k}", taken_edges)
+            link_copy_ids.append(new_lid)
+            new_links.append(
+                Link(
+                    link_id=new_lid,
+                    source=u.unitig_id if link.source == unitig.unitig_id else link.source,
+                    target=u.unitig_id if link.target == unitig.unitig_id else link.target,
+                    orientation=link.orientation,
+                    color_ids=list(link.color_ids),
+                    overlap=link.overlap,
+                )
+            )
+            provenance["link_parents"][new_lid] = provenance["link_parents"].get(link.link_id, link.link_id)
+        _split_weight_rows(cdbg, edit, "edge", link.link_id, link_copy_ids, shares, ns_by_color)
+    cdbg.links = new_links
+
+
+def _merge_parallel(cdbg: Cdbg, proposal: EditProposal, edit: GraphEdit) -> None:
+    targets = _parallel_targets(edit)
+    target_set = set(targets)
+    instances = [_unitig(cdbg, tid) for tid in targets]
+    first = instances[0]
+    ns_by_color = _color_namespace_map(cdbg)
+    by_node = {row.cfa_node_id: row for row in cdbg.mapping}
+
+    requested_id = edit.parameters.get("merged_id")
+    merged_id = (
+        str(requested_id)
+        if requested_id is not None
+        else _fresh_id(cdbg, f"u_{proposal.proposal_id}_{edit.edit_id}_p")
+    )
+
+    merged_members = list(first.members)
+    merged_edge_ids = list(first.internal_edge_ids)
+    merged_edge_colors: list[list[int]] = []
+    for idx in range(len(merged_edge_ids)):
+        cset: set[int] = set()
+        for inst in instances:
+            if idx < len(inst.internal_edge_colors):
+                cset.update(inst.internal_edge_colors[idx])
+        merged_edge_colors.append(sorted(cset))
+
+    dropped_members: set[str] = set()
+    for ordinal, kept_m in enumerate(merged_members):
+        m_ids = [inst.members[ordinal] for inst in instances]
+        dropped_members.update(m_ids[1:])
+        cset = set()
+        for mid in m_ids:
+            cset.update(by_node[mid].color_ids)
+        by_node[kept_m].unitig_id = merged_id
+        by_node[kept_m].ordinal = ordinal
+        by_node[kept_m].color_ids = sorted(cset)
+        _merge_weight_rows(cdbg, edit, "node", m_ids, kept_m, ns_by_color)
+
+    for idx, kept_e in enumerate(merged_edge_ids):
+        e_ids = [inst.internal_edge_ids[idx] for inst in instances]
+        _merge_weight_rows(cdbg, edit, "edge", e_ids, kept_e, ns_by_color)
+
+    merged_unitig = _child_unitig(
+        cdbg,
+        merged_id,
+        first.sequence,
+        merged_members,
+        merged_edge_ids,
+        merged_edge_colors,
+        junction_overlaps(first, cdbg.k),
+    )
+    cdbg.unitigs = [item for item in cdbg.unitigs if item.unitig_id not in target_set] + [merged_unitig]
+    cdbg.mapping = [row for row in cdbg.mapping if row.cfa_node_id not in dropped_members]
+
+    # Redirect and deduplicate only links incident to target_set; keep unrelated links untouched.
+    unrelated_links: list[Link] = []
+    grouped: dict[tuple[str, str, str | None, int | None], list[Link]] = {}
+    order: list[tuple[str, str, str | None, int | None]] = []
+    for link in cdbg.links:
+        if link.source not in target_set and link.target not in target_set:
+            unrelated_links.append(link)
+            continue
+        src = merged_id if link.source in target_set else link.source
+        dst = merged_id if link.target in target_set else link.target
+        key = (src, dst, link.orientation, link.overlap)
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(
+            Link(
+                link_id=link.link_id,
+                source=src,
+                target=dst,
+                orientation=link.orientation,
+                color_ids=list(link.color_ids),
+                overlap=link.overlap,
+            )
+        )
+
+    deduped_incident: list[Link] = []
+    for key in order:
+        group = grouped[key]
+        if len(group) == 1:
+            deduped_incident.append(group[0])
+            continue
+        rep = group[0]
+        cset = set()
+        for item in group:
+            cset.update(item.color_ids)
+        rep.color_ids = sorted(cset)
+        _merge_weight_rows(cdbg, edit, "edge", [item.link_id for item in group], rep.link_id, ns_by_color)
+        deduped_incident.append(rep)
+    cdbg.links = unrelated_links + deduped_incident
+    cdbg.metadata["edit_provenance"]["unitig_parents"][merged_id] = list(targets)

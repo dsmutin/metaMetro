@@ -478,3 +478,44 @@ def test_manifest_records_colourings_requested_and_version(tmp_path: Path) -> No
     assert contract_manifest["status"] == "contract"
     assert contract_manifest["colourings_requested"] is None
     assert contract_manifest["metametro_version"] == metametro.__version__
+
+
+def test_eukaryota_family_25_contract_build_is_deterministic(tmp_path: Path) -> None:
+    """eukaryota_family_25 (alias euk25) resolves and builds deterministically (#197)."""
+    from metametro.bench.registry import resolve
+
+    spec = resolve("euk25")
+    assert spec.name == "eukaryota_family_25"
+    left = build("eukaryota_family_25", outdir=tmp_path / "c1", execute=False)
+    right = build("euk25", outdir=tmp_path / "c2", execute=False)
+    assert (left.outdir / "identity.sha256").read_text(encoding="utf-8") == (right.outdir / "identity.sha256").read_text(encoding="utf-8")
+
+
+def test_skills_and_cursor_symlinks_in_sync() -> None:
+    """Every skill under agents/skills/ has frontmatter, a relative .cursor/skills/ symlink, and an AGENTS.md entry (#218, #258)."""
+    import os
+
+    root = Path(__file__).resolve().parents[1]
+    agents_dir = root / "agents" / "skills"
+    cursor_dir = root / ".cursor" / "skills"
+    agents_md = (root / "AGENTS.md").read_text(encoding="utf-8")
+
+    expected = sorted(p.name for p in agents_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+    assert expected, "no skills found under agents/skills/"
+    assert "do-bench" in expected
+
+    actual = sorted(p.name for p in cursor_dir.iterdir() if not p.name.startswith("."))
+    assert actual == expected, f".cursor/skills mismatch: {actual} vs {expected}"
+
+    for name in expected:
+        skill_md = (agents_dir / name / "SKILL.md").read_text(encoding="utf-8")
+        assert skill_md.startswith("---"), f"agents/skills/{name}/SKILL.md missing YAML frontmatter"
+        link = cursor_dir / name
+        assert link.is_symlink(), f".cursor/skills/{name} must be a symlink"
+        raw_target = os.readlink(link)
+        assert not os.path.isabs(raw_target), f".cursor/skills/{name} must be relative, got {raw_target}"
+        assert link.resolve() == (agents_dir / name).resolve()
+        assert (link / "SKILL.md").is_file()
+        assert name in agents_md, f"skill {name} missing from AGENTS.md"
+
+

@@ -93,3 +93,9 @@ Mandatory pytest covers, for each format: a valid object, a missing field, a bad
 | PyTorch Geometric | Contract 7 optional backend | `run_ds(..., backend="pyg")`; install with `environment-pyg.yml` |
 
 Bifrost is a permitted CDBG backend and is not linked in this version. `cite/tools.bib` has entries for MEGAHIT, InSilicoSeq, AMBER, PyTorch Geometric, Kraken2, Kaiju, and minimap2. Flye, Samovar, and the R packages `sf`, `sfnetworks`, and `tidygraph` have no entry there.
+
+## Assembly-on-assembly (`src/metametro/contracts/cross_assembly.py`, #307/#317/#302/#204/#333)
+
+- Alignment (`#307`): `parse_paf`, `align_evidence` (`minimap2` with `asm10`/`asm20` + `-c --secondary=yes`, explicit `kmer_containment` backend for offline toy tests, and precomputed `paf`), `node_coverage_intervals`, `evidence_chains`, `unaligned_evidence_segments`.
+- Gradient colouring (`#317`): `colour_by_evidence_assembly` registered as `evidence_assembly` before `decaying`.
+- Augmentation & provenance (`#302`, `#204`, `#333`): `augment_cfa`, `paint_assembly_source`, `render_cross_assembly_dot`, and `colour_and_augment_by_assembly`.

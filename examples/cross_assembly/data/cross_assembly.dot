@@ -1,0 +1,11 @@
+digraph cross_assembly {
+  node [shape=box, style=filled, fontname="Helvetica"];
+  "n1" [label="n1\nboth (1.00)", fillcolor="#54A24B"];
+  "n2" [label="n2\nboth (1.00)", fillcolor="#54A24B"];
+  "n3" [label="n3\nboth (1.00)", fillcolor="#54A24B"];
+  "n4" [label="n4\nont (0.00)", fillcolor="#4C78A8"];
+  "ev_ill_c1_188_248" [label="ev_ill_c1_188_248\nillumina (1.00)", fillcolor="#F58518"];
+  "n1" -> "n2" [label="both", color="#54A24B", style=bold];
+  "n3" -> "n4" [label="ont", color="#4C78A8", style=solid];
+  "n2" -> "n3" [label="illumina", color="#F58518", style=dashed];
+}

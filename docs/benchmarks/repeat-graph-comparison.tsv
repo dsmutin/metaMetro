@@ -1,0 +1,9 @@
+ont_reads	illumina_reads	graph	segments	links	length_min	length_median	length_max	segments_below_10kb	branch_nodes	join_nodes	bubble_sources	cdbg_unitigs	cdbg_links	compaction	dp_min	dp_median	dp_max	illumina_contigs	illumina_contigs_aligned	illumina_contigs_aligned_frac	nodes_contained_in_one_contig	secondary_alignments	secondary_on_multi_genome_nodes	cov_frac_min	cov_frac_median	cov_frac_max	nodes_cov_frac_ge_0.5	evidence_groups	confirmed_edges	bridge_candidates	nodes_single_genome	nodes_multi_genome	nodes_unmapped	genome_coverage
+400	400	graph_before_rr	18	7	5264	13570	70308	5	0	1	0	16	5	chain	3	3.5	9	2	0	0.0000	0	0	0	0.0000	0.0000	0.0000	0	0	0	0	17	1	0	T1:0.8726,T3:0.8116,T4:0.7174,T5:0.7571,T7:0.8385
+400	400	assembly_graph	16	3	9140	14389	79682	3	0	0	0	16	3	chain	3	4	11	2	2	1.0000	0	0	0	0.0000	0.0000	0.0085	0	0	0	0	16	0	0	T1:0.8922,T3:0.9030,T4:0.7666,T5:0.7687,T7:0.6522
+400	4000	graph_before_rr	18	7	5264	13570	70308	5	0	1	0	16	5	chain	3	3.5	9	180	136	0.7556	0	1	1	0.0000	0.0478	0.6477	1	1	1	0	17	1	0	T1:0.8726,T3:0.8116,T4:0.7174,T5:0.7571,T7:0.8385
+400	4000	assembly_graph	16	3	9140	14389	79682	3	0	0	0	16	3	chain	3	4	11	180	151	0.8389	0	3	0	0.0000	0.0339	0.6695	1	0	0	0	16	0	0	T1:0.8922,T3:0.9030,T4:0.7666,T5:0.7687,T7:0.6522
+4000	400	graph_before_rr	11	14	4045	15122	168762	4	3	1	2	11	14	chain	34	45	98	2	2	1.0000	0	0	0	0.0000	0.0000	0.0139	0	0	0	0	11	0	0	T1:1.0000,T3:0.6451,T4:0.9949,T5:1.0000,T7:1.0000
+4000	400	assembly_graph	5	8	38143	48836	168903	0	0	0	0	5	8	chain	42	54	58	2	2	1.0000	0	0	0	0.0000	0.0000	0.0057	0	0	0	0	5	0	0	T1:1.0000,T3:0.9979,T4:1.0000,T5:0.9161,T7:1.0000
+4000	4000	graph_before_rr	11	14	4045	15122	168762	4	3	1	2	11	14	chain	34	45	98	180	165	0.9167	0	0	0	0.0192	0.4425	0.7429	4	1	1	0	11	0	0	T1:1.0000,T3:0.6451,T4:0.9949,T5:1.0000,T7:1.0000
+4000	4000	assembly_graph	5	8	38143	48836	168903	0	0	0	0	5	8	chain	42	54	58	180	171	0.9500	0	6	0	0.0192	0.4362	0.5045	1	0	0	0	5	0	0	T1:1.0000,T3:0.9979,T4:1.0000,T5:0.9161,T7:1.0000

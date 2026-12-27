@@ -25,7 +25,9 @@ def test_contract_versions_are_pinned() -> None:
         "genome_to_metagenome",
         "metagenome_to_graph",
         "graph_to_cfa",
+        "augment_cfa",
         "colour_cfa",
+        "edge_colouring",
         "cfa_to_cdbg",
         "cdbg_to_cgt",
         "ds_on_cgt",
@@ -331,3 +333,24 @@ def test_end_to_end_mock_pipeline(tmp_path) -> None:
     result = run_ds(cgt, epochs=2, seed=1)
     assert result["metadata"]["num_predictions"] == cgt.num_nodes
     assert {node for row in result["result"] for node in row["cfa_node_ids"]} == set(graph.node_ids())
+
+
+def test_augment_cfa_contract_preserves_non_leakage() -> None:
+    """An assembly-on-assembly augmented CFA stays valid and free of gold leakage (#304)."""
+    from metametro.bench.leakage import assert_no_target_leak
+    from metametro.contracts.colouring import paint_namespace
+    from metametro.formats.cfa.validator import validate_cfa
+
+    assert CONTRACTS["augment_cfa"] == "1.0"
+    base = mock_cfa()
+    augmented = paint_namespace(
+        base,
+        namespace="assembly_source",
+        node_values={row["node_id"]: ["short_read", "long_read"] for row in base.nodes},
+    )
+    augmented.metadata["contract"] = "augment_cfa"
+    augmented.metadata["contract_version"] = CONTRACTS["augment_cfa"]
+    augmented.metadata["parent_graph_id"] = base.metadata["graph_id"]
+    augmented.metadata["added_assemblies"] = [{"source": "long_read_mock", "assembler": "metaFlye"}]
+    validate_cfa(augmented)
+    assert_no_target_leak(augmented)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ from metametro.contracts import (
     colour_by_reads,
     dbg_from_sequences,
     load_genomes,
+    load_read_metadata,
     read_fastq,
     run_ds,
     simulate_metagenome,
@@ -103,12 +103,8 @@ def _reads_from_sim(
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]], list[str]]:
     seqs = read_fastq(fastq_path)
     sample_by_read: dict[str, str] = {}
-    with metadata_path.open("r", encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle, delimiter="\t"):
-            read_id = row.get("read_id", "").strip()
-            sample_id = row.get("sample_id", "").strip() or "sample_1"
-            if read_id:
-                sample_by_read[read_id] = sample_id
+    for row in load_read_metadata(metadata_path):
+        sample_by_read[row["read_id"]] = row["sample_id"].strip() or "sample_1"
     tagged = [(rid, sample_by_read.get(rid, "sample_1"), seq) for rid, seq in seqs]
     samples = sorted({sample_id for _, sample_id, _ in tagged}) or ["sample_1"]
     return seqs, tagged, samples

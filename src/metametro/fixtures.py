@@ -273,12 +273,11 @@ def write_minimal_metagenome(root: str | Path) -> Path:
         read_length=16,
         seed=1,
     )
-    from metametro.contracts.assembly import read_fastq
-    from metametro.tables import read_tsv
+    from metametro.contracts.assembly import load_read_metadata, read_fastq
 
     graph = dbg_from_sequences(read_fastq(destination / "reads" / "reads.fastq"), k=8, graph_id="synthetic")
     dump_cfa(graph, destination / "graph")
-    _, meta_rows = read_tsv(destination / "reads" / "metadata.tsv")
+    meta_rows = load_read_metadata(destination / "reads" / "metadata.tsv")
     sequences = dict(read_fastq(destination / "reads" / "reads.fastq"))
     coloured = colour_by_reads(
         graph,

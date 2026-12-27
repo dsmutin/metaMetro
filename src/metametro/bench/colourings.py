@@ -42,6 +42,8 @@ from metametro.bench.features import node_feature_matrix
 from metametro.contracts.colouring import colour_by_read_accessions, colour_by_reads, paint_namespace
 from metametro.contracts.composition import kmeans_labels
 from metametro.contracts.decaying import colour_decaying, decay_sources
+from metametro.contracts.cross_assembly import colour_by_evidence_assembly
+from metametro.contracts.functional import colour_by_functional_annotation, diamond_available
 from metametro.formats.cfa.model import CfaGraph
 
 
@@ -70,6 +72,14 @@ class BuildContext:
     decay_threshold: float = 0.5
     edge_colouring_mode: str = "average"
     edge_colouring_threshold: float = 0.5
+    diamond_db: Path | None = None
+    functional_hits_tsv: Path | None = None
+    diamond_max_evalue: float = 1e-5
+    diamond_min_pident: float = 30.0
+    evidence_fasta: Path | None = None
+    evidence_paf: Path | None = None
+    evidence_backend: str = "minimap2"
+    evidence_params: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +103,8 @@ NAMESPACES = {
     "kraken2": "kraken2",
     "kaiju": "kaiju",
     "metax": "metax",
+    "functional": "functional",
+    "evidence_assembly": "evidence_support",
     "decaying": "decaying",
     "read_accession": "accession",
     "coverage": "coverage",
@@ -396,6 +408,55 @@ def _edge_decaying(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
     )
 
 
+def _functional_available(_graph: CfaGraph, ctx: BuildContext) -> bool:
+    if ctx.functional_hits_tsv is not None and Path(ctx.functional_hits_tsv).exists():
+        return True
+    return (
+        ctx.diamond_db is not None
+        and Path(ctx.diamond_db).exists()
+        and ctx.work_dir is not None
+        and diamond_available()
+    )
+
+
+def _functional(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    return colour_by_functional_annotation(
+        graph,
+        hits_tsv=ctx.functional_hits_tsv,
+        diamond_db=ctx.diamond_db,
+        work_dir=ctx.work_dir,
+        max_evalue=ctx.diamond_max_evalue,
+        min_pident=ctx.diamond_min_pident,
+        namespace="functional",
+    )
+
+
+def _evidence_available(_graph: CfaGraph, ctx: BuildContext) -> bool:
+    if ctx.evidence_paf is not None and Path(ctx.evidence_paf).exists():
+        return True
+    if ctx.evidence_fasta is None or not Path(ctx.evidence_fasta).exists():
+        return False
+    if ctx.evidence_backend == "kmer_containment":
+        return True
+    return ctx.work_dir is not None and shutil_which("minimap2") is not None
+
+
+def _evidence_assembly(graph: CfaGraph, ctx: BuildContext) -> CfaGraph:
+    if ctx.evidence_paf is not None:
+        return colour_by_evidence_assembly(
+            graph,
+            backend="paf",
+            params={"paf_path": str(ctx.evidence_paf), **(ctx.evidence_params or {})},
+        )
+    return colour_by_evidence_assembly(
+        graph,
+        ctx.evidence_fasta,
+        backend=ctx.evidence_backend,
+        params=ctx.evidence_params,
+        work_dir=ctx.work_dir,
+    )
+
+
 def _install_builtins() -> None:
     if "as_built" not in _REGISTRY:
         register("as_built", _as_built, namespace=None)
@@ -421,6 +482,10 @@ def _install_builtins() -> None:
         register("coverage", _coverage, available=_coverage_available, auto=False, namespace="coverage")
     if "entropy" not in _REGISTRY:
         register("entropy", _entropy, available=_entropy_available, auto=False, namespace="entropy")
+    if "functional" not in _REGISTRY:
+        register("functional", _functional, available=_functional_available, namespace="functional")
+    if "evidence_assembly" not in _REGISTRY:
+        register("evidence_assembly", _evidence_assembly, available=_evidence_available, namespace="evidence_support")
     if "decaying" not in _REGISTRY:
         register("decaying", _decaying, available=_decaying_available, namespace="decaying")
     if "edge_average" not in _REGISTRY:

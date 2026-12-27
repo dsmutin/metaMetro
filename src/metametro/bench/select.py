@@ -7,6 +7,8 @@ namespaces they consume.
 from __future__ import annotations
 
 from pathlib import Path
+
+import numpy as np
 from typing import Sequence
 
 from metametro.bench.colourings import colouring_namespace
@@ -170,3 +172,69 @@ def load_bench_states(outdir: Path, *, node_namespace: str, edge_namespaces: tup
         edge_namespaces=tuple(edge_namespaces),
         gold=load_bench_gold_all(outdir),
     )
+
+
+def load_bench_cgt_with_labels(
+    outdir: Path,
+    *,
+    gold_namespace: str | None = None,
+    namespaces: Sequence[str] | None = None,
+    features: bool = True,
+) -> Cgt:
+    """Load a bench CGT with ``node_labels`` joined in memory from ``ground_truth/`` (#282).
+
+    Graph files under ``cfa/``, ``cdbg/``, and ``cgt/`` are never modified and
+    stay free of gold labels. ``node_labels`` is an ``int64`` vector aligned
+    with the dense CGT nodes; ``metadata["node_class_names"]`` records the
+    corresponding class labels (singletons in ``GoldLabels.values`` order, then
+    sorted multi-label combinations joined with ``","``, then ``"unlabelled"``
+    when any unitig has no gold label). When ``gold_namespace`` is omitted, the
+    sole gold namespace present under ``ground_truth/`` is selected.
+    """
+    from metametro.bench.ground_truth import load_bench_gold, load_bench_gold_all, load_bench_gold_cgt
+
+    root = Path(outdir)
+    if gold_namespace is None:
+        available = load_bench_gold_all(root)
+        if not available:
+            raise ContractError([f"no gold labels under {root / 'ground_truth'}"])
+        if len(available) > 1:
+            names = ", ".join(sorted(available))
+            raise ContractError([f"multiple gold namespaces ({names}); pass gold_namespace explicitly"])
+        selected = next(iter(available))
+        gold = available[selected]
+    else:
+        selected = gold_namespace
+        gold = load_bench_gold(root, selected)
+
+    cgt = load_bench_cgt(root, namespaces=namespaces, features=features)
+    gold_cgt = load_bench_gold_cgt(root, namespace=selected)
+    if gold_cgt.num_nodes != cgt.num_nodes:
+        raise ContractError(["gold CGT node count does not match bench CGT"])
+
+    raw_labels: list[str] = []
+    composites: set[str] = set()
+    has_unlabelled = False
+    for idx in range(cgt.num_nodes):
+        active = [gold.values[col] for col in range(len(gold.values)) if gold_cgt.node_colors[idx, col]]
+        if not active:
+            raw_labels.append("unlabelled")
+            has_unlabelled = True
+        elif len(active) == 1:
+            raw_labels.append(active[0])
+        else:
+            joined = ",".join(active)
+            raw_labels.append(joined)
+            composites.add(joined)
+
+    observed = set(raw_labels)
+    class_names = [value for value in gold.values if value in observed]
+    class_names.extend(sorted(composites))
+    if has_unlabelled:
+        class_names.append("unlabelled")
+
+    index_of = {name: idx for idx, name in enumerate(class_names)}
+    cgt.node_labels = np.array([index_of[label] for label in raw_labels], dtype=np.int64)
+    cgt.metadata["node_class_names"] = class_names
+    cgt.metadata["gold_label_namespace"] = selected
+    return cgt

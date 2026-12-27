@@ -17,6 +17,7 @@ from metametro.bench.select import (
     load_bench_cdbg,
     load_bench_cfa,
     load_bench_cgt,
+    load_bench_cgt_with_labels,
     load_bench_states,
     namespaces_for,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "load_bench_cdbg",
     "load_bench_cfa",
     "load_bench_cgt",
+    "load_bench_cgt_with_labels",
     "load_bench_gold",
     "load_bench_gold_all",
     "load_bench_gold_bubbles",

@@ -1,0 +1,5 @@
+node_id	color_set	evidence_cov_frac	evidence_identity	evidence_depth	evidence_contigs
+n1	0,2,4	1.000000	1.000000	1.000	ill_c1
+n2	0,2,4	1.000000	1.000000	1.000	ill_c1
+n3	0,2,4	1.000000	1.000000	1.000	ill_c1
+n4	1,5	0.000000	0.000000	0.000	

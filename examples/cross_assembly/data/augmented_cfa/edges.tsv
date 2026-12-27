@@ -1,0 +1,4 @@
+edge_id	source	target	orientation	overlap	color_set	evidence_span_count	supporting_contigs	origin
+e1	n1	n2	++	0	3,5	1	ill_c1	base
+e2	n3	n4	++	0	6	0		base
+ev_bridge_1	n2	n3	++	0	4,7	1	ill_c1	bridged

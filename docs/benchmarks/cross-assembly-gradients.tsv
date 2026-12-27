@@ -1,0 +1,9 @@
+ont_reads	illumina_reads	graph	nodes	misplaced_nodes	node_error_min	node_error_max	spearman_cov_frac	spearman_identity	spearman_hit_count	spearman_illumina_depth	spearman_cov_x_identity	spearman_cov_rank_plus_depth_rank	auc_misplaced_cov_frac	auc_misplaced_identity	auc_misplaced_hit_count	auc_misplaced_illumina_depth	auc_misplaced_cov_x_identity	auc_misplaced_cov_rank_plus_depth_rank
+400	400	graph_before_rr	18	1	0.0062	0.0217	NA	NA	NA	NA	NA	NA	0.5000	0.5000	0.5000	0.5000	0.5000	0.5000
+400	4000	graph_before_rr	18	1	0.0062	0.0217	-0.3025	-0.3998	-0.2010	-0.1477	-0.3025	-0.2277	0.8235	0.2353	1.0000	0.8824	0.8235	0.8529
+400	400	assembly_graph	16	0	0.0000	0.0146	-0.3733	-0.3733	-0.3690	-0.3733	-0.3733	-0.3733	NA	NA	NA	NA	NA	NA
+400	4000	assembly_graph	16	0	0.0000	0.0146	-0.2647	-0.6824	-0.0317	-0.1118	-0.2647	-0.1782	NA	NA	NA	NA	NA	NA
+4000	400	graph_before_rr	11	0	0.0000	0.0017	-0.1214	-0.0270	-0.0745	-0.0270	-0.1214	-0.0745	NA	NA	NA	NA	NA	NA
+4000	4000	graph_before_rr	11	0	0.0000	0.0017	-0.4818	-0.0091	0.1142	-0.7636	-0.4818	-0.6621	NA	NA	NA	NA	NA	NA
+4000	400	assembly_graph	5	0	0.0000	0.0000	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA
+4000	4000	assembly_graph	5	0	0.0000	0.0000	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA

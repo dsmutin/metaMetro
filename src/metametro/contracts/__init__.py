@@ -4,6 +4,7 @@ from metametro.contracts.assembly import (
     contig_overlap_graph,
     contigs_to_dbg,
     dbg_from_sequences,
+    deinterleave_fastq,
     directed_bubble_sources,
     fastg_to_cfa,
     gfa_to_cfa,
@@ -34,6 +35,27 @@ from metametro.contracts.colouring import (
     paint_namespace,
 )
 from metametro.contracts.composition import colour_by_composition, kmeans_onehot
+from metametro.contracts.cross_assembly import (
+    AlignmentRecord,
+    AlignmentTable,
+    BridgeCandidate,
+    ChainLink,
+    CrossAssemblyResult,
+    UnalignedSegment,
+    align_evidence,
+    augment_cfa,
+    bridge_candidates_from_chains,
+    colour_and_augment_by_assembly,
+    colour_by_evidence_assembly,
+    colour_by_evidence_assembly_with_bridges,
+    secondary_alignments,
+    evidence_chains,
+    node_coverage_intervals,
+    paint_assembly_source,
+    parse_paf,
+    render_cross_assembly_dot,
+    unaligned_evidence_segments,
+)
 from metametro.contracts.decaying import colour_decaying, decaying_distributions
 from metametro.contracts.ds import run_ds
 from metametro.contracts.external import (
@@ -46,7 +68,21 @@ from metametro.contracts.external import (
 from metametro.contracts.versions import CONTRACTS
 
 __all__ = [
+    "AlignmentRecord",
+    "AlignmentTable",
     "CONTRACTS",
+    "ChainLink",
+    "UnalignedSegment",
+    "align_evidence",
+    "augment_cfa",
+    "colour_and_augment_by_assembly",
+    "colour_by_evidence_assembly",
+    "evidence_chains",
+    "node_coverage_intervals",
+    "paint_assembly_source",
+    "parse_paf",
+    "render_cross_assembly_dot",
+    "unaligned_evidence_segments",
     "accession_from_read_id",
     "colour_by_composition",
     "colour_by_read_accessions",
@@ -62,6 +98,7 @@ __all__ = [
     "contigs_to_dbg",
     "dbg_from_sequences",
     "decaying_distributions",
+    "deinterleave_fastq",
     "kmeans_onehot",
     "load_genomes",
     "load_read_metadata",

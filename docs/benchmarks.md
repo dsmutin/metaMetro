@@ -131,7 +131,7 @@ labels.node_colors                         # (num_nodes, len(gold.values)) uint8
 labels.edge_colors                         # CSR edge order of load_bench_cgt(bench_dir)
 ```
 
-`load_bench_gold_cgt` has the node and CSR edge order of `load_bench_cgt(bench_dir)`; a unitig's gold set is the union over its CFA members. It replaces `load_bench_cgt(bench_dir, namespaces=["taxon"])`, which no longer finds a `taxon` namespace. Use it for scoring only.
+`load_bench_gold_cgt` has the node and CSR edge order of `load_bench_cgt(bench_dir)`; a unitig's gold set is the union over its CFA members. It replaces `load_bench_cgt(bench_dir, namespaces=["taxon"])`, which no longer finds a `taxon` namespace. Use it for scoring only. To train and evaluate Contract 7 (`run_ds`) on a bench without leaking targets into graph files, call `load_bench_cgt_with_labels(bench_dir, gold_namespace=...)`: it joins `node_labels` and `metadata["node_class_names"]` in memory from `ground_truth/` while leaving `cfa/`, `cdbg/`, and `cgt/` untouched (#282).
 
 On the bubble benches `decaying` therefore leaks `composition` (or `kraken2` / `kaiju` when that layer was painted), not gold taxon. On `mock_bubble`, `mock_chain`, `bubble_reads_2`, and `synthetic_reads_2` it leaks `sample`.
 
@@ -193,6 +193,7 @@ Pinned NCBI communities and external contracts are in the same registry. `metame
 | `4domain_family_100_half` | half100half | every other family, 50 families |
 | `4domain_family_100_x10` | high100_enriched | same families, 1000000 reads |
 | `4domain_family_100_half_x10` | half100half_enriched | 50 families, 1000000 reads |
+| `eukaryota_family_25` | euk25 | 25 eukaryotic families (50 genomes, fungi & protists), family rank, 20000000 reads |
 | `3domain_genus_75` | low75 | 75 genera, 3 domains, genus rank |
 | `3domain_genus_75_half` | low75half | 38 genera |
 | `3domain_genus_75_x10` | low75_enriched | 75 genera, 1000000 reads |
@@ -201,6 +202,7 @@ Pinned NCBI communities and external contracts are in the same registry. `metame
 | `bacteria_strain_10` | half_strains | 10 of those pairs |
 | `phage_species_5` | phage_baseline | T1, T3, T4, T5, T7, 400 reads, k=21 |
 | `phage_species_5_x10` | phage_x10, phage_10 | same five phages, 4000 reads |
+| `phage_species_5_hybrid` | — | same five phages, dual `ont` SE (metaFlye, 4000 reads, base `graph_before_rr.gfa` fallback `assembly_graph.gfa`) + `illumina` PE (MEGAHIT, 4000 reads, `final.contigs.fa`), shared `ground_truth/` (`node_to_genome.tsv`, `contig_to_genome.tsv`), emits coloured base ONT graph and `augmented/` graph; requires `samovar`, `flye`, `megahit`, `megahit_toolkit`, `minimap2` |
 | `roxel` | roxel | sfnetworks street graph |
 | `spb_ground_transit` | spb transit | ORGP GTFS, 60 m stop merge; pass `--gtfs` |
 
@@ -287,3 +289,20 @@ Beside the output, `taxdump/` holds a trimmed NCBI taxonomy cut from the `nodes.
 - `classify_read_call(predicted_taxid, true_taxid, parents, ranks, rank="species")` classifies a call against the true taxon at `rank` (`species`, `genus`, `family`, `order`, `class`, `phylum`, `domain`, or `superkingdom`) into `correct` (TP: exact match or descendant), `vague_ancestor` (VP: strict ancestor including root), `incorrect` (FP: any other classified taxon), or `unclassified` (FN: `0`, negative, or `None`).
 - `score_read_binning(predictions, truth, parents, ranks, rank="species", ...)` collapses `/1` and `/2` mate suffixes to one fragment (raising `ContractError` on conflicting mate calls) and computes `sensitivity = TP / total`, `ppv = TP / (TP + FP)` (excluding `vague_ancestor` from the PPV denominator), `f1`, and `coverage = (TP + FP + VP) / total` in a `ReadBinningScore`.
 - `parse_kraken2_read_calls(kraken2_output)` and `score_kraken2_output(kraken2_output, truth_tsv, genome_to_taxid, nodes_dmp, rank="species", truth_source="synthetic_truth")` score a Kraken 2 standard 5-column output file directly against `ground_truth/read_to_genome.tsv` or `reads/metadata.tsv`, skipping `ambiguous=yes` rows and recording `ambiguous_skipped`.
+
+### Colour feature importance
+
+`metametro.bench.scoring.feature_importance.universal.colour_importance` (#198) derives `node_truth.tsv` and `edge_truth.tsv` under `ground_truth/` (or `scoring_truth/` when `gold.sha256` seals `ground_truth/`) and computes permutation feature importance per colour and per namespace separately for node and edge predictions (`GraphPrediction` or id mappings). Bench-specific gold namespaces, `accession`, and `read_accession` are excluded by default; sentinel tokens (`unclassified`, `unlabelled`, `unknown`) are stripped; edges with an unlabelled endpoint are omitted from `edge_truth.tsv`; CFA member (`n*`) and MEGAHIT (`k21_*`) contig ids map back to CDBG `unitig_id`; read-only benches map `cdbg/unitigs.fna` against `genomes/*.fna` (assigning all matching genomes to shared unitigs); omitted `node_class_names` for `GraphPrediction` are read from CGT metadata; and missing truth or target leakage raises `ContractError`.
+
+## Input variants of the synthetic benchmarks (#1175)
+
+`metametro benchbuild NAME --input-variant raw|enriched` (or `build(NAME, input_variant=...)`) builds one of two input variants of a synthetic in-process benchmark: `synthetic_reads_2`, `bubble_reads_2`, `bubble_strain_2`, `bubble_error_1`, `bubble_nested_2`, `bubble_shared_2`, and `bubble_strain_3_n50`. Any other benchmark rejects the option.
+
+- `raw`: the graph carries only its generated `coverage`. The `sample` layer is absent, also on the read-based benches, whose simulated reads are then not used for colouring.
+- `enriched`: the graph also carries a `sample` layer from synthetic reads. On `synthetic_reads_2` and `bubble_reads_2` this is the `read_depth` colouring of their simulated reads. On the hand-built `bubble_*` graphs, conditional samples (`sample_0`, `sample_1`, ...) are simulated from the graph sequences and topology: every simple path is a molecule, and inside each connected component the i-th path is read by `sample_<i>`, with 4 reads per path. The reads are written to `reads/conditional_samples.fastq`. A node or edge gets a sample colour when a read of that sample came from a path through it, so every node and edge is covered and every branch of a two- or three-branch bubble gets its own sample. `bubble_shared_2` is a single path and has no branches.
+
+The variant is recorded as `input_variant` in `manifest.yaml`, and `identity.sha256` is the SHA-256 of the identity of the graph as written (for enriched hand-built benches, after the conditional `sample` layer is painted) followed by `input_variant\t<variant>`, plus the SHA-256 of `reads/conditional_samples.fastq` when that file is written. Any change to the sample layer or to those reads therefore changes the identity. Raw and enriched therefore differ in both identity and manifest. Without the option the build is unchanged and keeps its canonical identity. The bench target never goes into colouring: the conditional samples are simulated from sequences and topology only, never from `ground_truth/` or gold colours, and the gold digest is the same for both variants.
+
+## Bubble gold of phage_10 by alignment (#1176)
+
+`phage_10` (alias of `phage_species_5_x10`) writes `ground_truth/bubbles.tsv` in the `bubble_*` format from exact alignment of the MEGAHIT CFA node sequences to the pinned genomes T1, T3, T4, T5, and T7. A node aligns to a genome when its sequence, forward or reverse complement, occurs in that genome verbatim; it comes from every species whose genome it aligns to, and from none when it aligns to no genome. A branch comes from the species shared by its nodes, is non-genomic when its nodes align to no genome, and the classes follow the same rules as on the other benches (`inter_species`, `intra_species`, `error`, `unresolved`). No colouring and no k-mer membership enters this file. The alignment is deterministic and needs no external aligner. On the canonical build it gives the same 94 rows as before (92 `inter_species`, 1 `error`, 1 `unresolved`), so `canonical_identity` and `canonical_gold` are unchanged. `bubbles.tsv` is one of the files listed in `gold.sha256`, whose digest is `gold_sha256` in `manifest.yaml`. BubbleBlower detects all 94 gold bubbles on this build, and every branch member maps to a unitig. The other `phage_species_5*` benches keep the k-mer membership rule.
