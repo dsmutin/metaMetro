@@ -215,7 +215,9 @@ def colour_by_functional_annotation(
         row["functional_bitscore"] = f"{node_bitscores.get(nid, 0.0):.3f}"
         row["functional_pident"] = f"{node_pidents.get(nid, 0.0):.2f}"
     features = dict(coloured.metadata.get("features") or {})
-    features.setdefault("functional_bitscore", {"dtype": "float32", "source": "diamond_blastx"})
-    features.setdefault("functional_pident", {"dtype": "float32", "source": "diamond_blastx"})
+    node_feats = dict(features.get("node") or {})
+    node_feats["functional_bitscore"] = "float"
+    node_feats["functional_pident"] = "float"
+    features["node"] = node_feats
     coloured.metadata["features"] = features
     return coloured
