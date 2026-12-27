@@ -261,3 +261,47 @@ def write_phage_bubbles(outdir: Path) -> Path:
     path = outdir / "ground_truth" / "bubbles.tsv"
     write_tsv(path, list(BUBBLE_COLUMNS), rows)
     return path
+
+
+def alignment_node_species(
+    sequences: Mapping[str, str],
+    genomes: Mapping[str, str],
+    species_of: Mapping[str, str],
+) -> dict[str, tuple[str, ...]]:
+    """Species of every node by exact alignment of its sequence to the pinned genomes.
+
+    A node aligns to a genome when its sequence, forward or reverse complement,
+    occurs in that genome verbatim. The node comes from every species whose
+    genome it aligns to; a node that aligns to no genome maps to an empty tuple.
+    No colour and no k-mer membership is used.
+    """
+    complement = str.maketrans("ACGTN", "TGCAN")
+    upper = {name: sequence.upper() for name, sequence in genomes.items()}
+    found: dict[str, tuple[str, ...]] = {}
+    for node, sequence in sequences.items():
+        seq = sequence.upper()
+        rc = seq.translate(complement)[::-1]
+        species = {
+            species_of.get(genome, genome)
+            for genome, gseq in upper.items()
+            if seq and (seq in gseq or rc in gseq)
+        }
+        found[node] = tuple(sorted(species, key=lambda value: (not value.isdigit(), int(value) if value.isdigit() else 0, value)))
+    return found
+
+
+def write_phage_bubbles_by_alignment(outdir: Path, genomes: Mapping[str, str]) -> Path:
+    """Write ``ground_truth/bubbles.tsv`` from exact alignment of the CFA nodes to ``genomes`` (#1176)."""
+    from metametro.formats.cdbg.io import load_cdbg
+    from metametro.formats.cfa.io import load_cfa
+
+    outdir = Path(outdir)
+    _, values = read_tsv(outdir / "ground_truth" / "taxon_values.tsv")
+    genome_of = {row["taxon"]: row["genome"] for row in values}
+    species_of = {row["genome"]: row["taxon"] for row in values}
+    graph = load_cfa(outdir / "cfa")
+    node_species = alignment_node_species(graph.sequences, genomes, species_of)
+    rows = bubble_rows(load_cdbg(outdir / "cdbg"), node_species, genome_of, informative=set(node_species))
+    path = outdir / "ground_truth" / "bubbles.tsv"
+    write_tsv(path, list(BUBBLE_COLUMNS), rows)
+    return path

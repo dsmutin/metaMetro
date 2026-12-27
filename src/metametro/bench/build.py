@@ -879,7 +879,17 @@ def _external(
         def write_phage_ground_truth(outdir: Path) -> None:
             write_taxon_values(outdir, spec.name)
             write_taxon_membership(outdir, membership)
-            write_phage_bubbles(outdir)
+            if spec.name == "phage_species_5_x10":
+                # phage_10: bubble gold from exact alignment of the nodes to the pinned genomes (#1176).
+                from metametro.bench.bubble_gold import write_phage_bubbles_by_alignment
+                from metametro.bench.phage_gold import pinned_genomes
+                from metametro.contracts.assembly import load_genomes
+
+                pinned = {genome.name for genome in pinned_genomes(spec.name)}
+                sequences = {name: seq for name, seq in load_genomes(genomes).items() if name in pinned}
+                write_phage_bubbles_by_alignment(outdir, sequences)
+            else:
+                write_phage_bubbles(outdir)
 
         made = materialize(
             graph,
