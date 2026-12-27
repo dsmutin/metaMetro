@@ -678,7 +678,7 @@ def _external(
         from metametro.contracts.cross_assembly import colour_and_augment_by_assembly
 
         genomes = repo_root() / "data" / "raw" / "genomes"
-        base_cfa, evidence_fa, truth_genomes = run_phage_hybrid_assemblies(
+        base_cfa, evidence_fa, truth_genomes, evidence_graph = run_phage_hybrid_assemblies(
             genomes_dir=genomes,
             work_dir=destination / "work",
             total_reads=spec.total_reads or 4000,
@@ -690,6 +690,7 @@ def _external(
             evidence_fa,
             backend="minimap2",
             work_dir=destination / "work",
+            evidence_graph=evidence_graph,
         )
         ctx = classifiers.context(colourings, evidence_fasta=evidence_fa)
 

@@ -232,6 +232,7 @@ def score_cross_assembly(
     truth_genomes: Mapping[str, str],
     truth_node_map: Mapping[str, tuple[str, int, int, str]] | None = None,
     span_thresholds: tuple[int, ...] = (1, 2, 3),
+    evidence_sequences: Mapping[str, str] | None = None,
 ) -> CrossAssemblyMetrics:
     """Score gradient colouring and augmentation against ``truth_genomes``."""
     if not truth_genomes:
@@ -295,6 +296,26 @@ def score_cross_assembly(
     edge_cids = _namespace_values_by_id(augmented, "evidence_edge")
     base_node_ids = {str(r["node_id"]) for r in base.nodes}
 
+    # Genome of each supporting evidence contig (#205 R2 note): explicit sequences first, then
+    # evidence-origin nodes of the augmented graph whose source_id names the contig.
+    contig_seqs: dict[str, str] = dict(evidence_sequences or {})
+    for row in augmented.nodes:
+        if str(row.get("origin") or "") != "evidence":
+            continue
+        sid = str(row.get("source_id") or "").strip()
+        if not sid:
+            continue
+        cid = sid.split(":", 1)[0]
+        contig_seqs.setdefault(cid, augmented.sequences.get(str(row["node_id"]), ""))
+    contig_genome: dict[str, str | None] = {}
+
+    def _contig_genome(cid: str) -> str | None:
+        if cid not in contig_genome:
+            seq = contig_seqs.get(cid, "")
+            loc_c = locate_sequence_in_genomes(seq, truth_genomes, genome_index=genome_index) if seq else None
+            contig_genome[cid] = loc_c[0] if loc_c is not None else None
+        return contig_genome[cid]
+
     bin_hits: dict[str, list[bool]] = {}
     id_errs: list[float] = []
     grad_errs: list[float] = []
@@ -307,7 +328,17 @@ def score_cross_assembly(
         mapped = loc is not None
         cids = parse_color_set(str(row.get("color_set", "")))
         sbin = next((support_cids[c] for c in cids if c in support_cids), "none")
-        bin_hits.setdefault(sbin, []).append(mapped)
+        supporting = [c for c in str(row.get("evidence_contigs") or "").split(",") if c.strip()]
+        if supporting:
+            # A supported node is correct only if its genome is the genome of a supporting contig.
+            known = {g for g in (_contig_genome(c.strip()) for c in supporting) if g is not None}
+            if known:
+                ok = mapped and loc is not None and loc[0] in known
+            else:
+                ok = mapped
+        else:
+            ok = mapped
+        bin_hits.setdefault(sbin, []).append(ok)
         grp = next((group_cids[c] for c in cids if c in group_cids), None)
         if grp is not None:
             node_group[nid] = grp

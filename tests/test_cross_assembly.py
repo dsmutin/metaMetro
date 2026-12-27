@@ -484,3 +484,237 @@ def test_minimap2_backend_smoke(tmp_path: Path) -> None:
     table = align_evidence(base, ev, backend="minimap2", work_dir=tmp_path)
     assert table.metadata["method"] == "minimap2"
     assert len(table.records) >= 1
+
+
+# --- R3 (#297, #205) ---
+
+_GFA_REPEAT = "H\tVN:Z:1.0\nS\tedge_1\t{s1}\nS\tedge_2\t{s2}\nL\tedge_1\t+\tedge_2\t+\t0M\n"
+_GFA_FINAL = "H\tVN:Z:1.0\nS\tedge_9\t{s3}\n"
+
+
+class _FakeCompleted:
+    def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = "") -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _install_fake_hybrid_tools(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]], *, flye_repeat: bool = True) -> None:
+    """Replace samovar/flye/megahit/megahit_toolkit/minimap2 with deterministic fakes."""
+    import subprocess as sp
+
+    from metametro.bench import hybrid
+
+    monkeypatch.setattr(hybrid.shutil, "which", lambda name: f"/fake/bin/{name}")
+    seqs = _toy_base_cfa().sequences
+    # Second MEGAHIT contig continues the first with the assembly overlap of k=21.
+    _linked = seqs["n1"][-21:] + "GGCCAATTGCA"
+
+    def fake_run(argv, check=False, cwd=None, capture_output=False, text=False):
+        argv = [str(a) for a in argv]
+        calls.append(argv)
+        prog = Path(argv[0]).name
+        if prog == "samovar":
+            out = Path(argv[argv.index("--output_dir") + 1])
+            gen = argv[argv.index("--reads_generator") + 1]
+            (out / ".generate").mkdir(parents=True, exist_ok=True)
+            (out / ".generate" / "generate.sh").write_text(f"#!/bin/bash\n# fake {gen}\n", encoding="utf-8")
+            return _FakeCompleted()
+        if prog == "bash":
+            out = Path(cwd)
+            gen = (out / ".generate" / "generate.sh").read_text(encoding="utf-8").split()[-1]
+            initial = out / "initial"
+            initial.mkdir(parents=True, exist_ok=True)
+            (initial / "1_full_R1.fastq").write_text("@r\nACGT\n+\nIIII\n", encoding="utf-8")
+            if gen == "iss":
+                (initial / "1_full_R2.fastq").write_text("@r\nACGT\n+\nIIII\n", encoding="utf-8")
+            else:
+                (initial / "1_full_R2.fastq").write_text("", encoding="utf-8")
+            # A stray FASTQ in the root must not be picked up instead of initial/.
+            (out / "stray_R1.fastq").write_text("", encoding="utf-8")
+            return _FakeCompleted()
+        if prog == "flye":
+            out = Path(argv[argv.index("--out-dir") + 1])
+            assert Path(argv[2]).parent.name == "initial"
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "assembly_graph.gfa").write_text(_GFA_FINAL.format(s3=seqs["n3"]), encoding="utf-8")
+            if flye_repeat:
+                (out / "20-repeat").mkdir(exist_ok=True)
+                (out / "20-repeat" / "graph_before_rr.gfa").write_text(
+                    _GFA_REPEAT.format(s1=seqs["n1"], s2=seqs["n2"]), encoding="utf-8"
+                )
+            return _FakeCompleted()
+        if prog == "megahit":
+            out = Path(argv[argv.index("-o") + 1])
+            assert Path(argv[argv.index("-1") + 1]).parent.name == "initial"
+            assert Path(argv[argv.index("-2") + 1]).name == "1_full_R2.fastq"
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "final.contigs.fa").write_text(
+                f">k21_1 flag=1 multi=2.0 len={len(seqs['n1'])}\n{seqs['n1']}\n"
+                f">k21_2 flag=1 multi=2.0 len={len(_linked)}\n{_linked}\n",
+                encoding="utf-8",
+            )
+            return _FakeCompleted()
+        if prog == "megahit_toolkit":
+            assert argv[1] == "contig2fastg" and argv[2] == "21"
+            return _FakeCompleted(
+                stdout=(
+                    f">NODE_1_length_{len(seqs['n1'])}_cov_2.0_ID_1:NODE_2_length_{len(_linked)}_cov_2.0_ID_2;\n{seqs['n1']}\n"
+                    f">NODE_2_length_{len(_linked)}_cov_2.0_ID_2;\n{_linked}\n"
+                )
+            )
+        raise AssertionError(f"unexpected command {argv}")
+
+    monkeypatch.setattr(sp, "run", fake_run)
+
+
+def _hybrid_genomes(tmp_path: Path) -> Path:
+    gdir = tmp_path / "genomes"
+    gdir.mkdir()
+    root = Path(__file__).resolve().parents[1]
+    for fa in sorted((root / "data" / "raw" / "genomes").glob("*.fna")):
+        shutil.copy(fa, gdir / fa.name)
+    return gdir
+
+
+def test_hybrid_builder_samovar_flags_generate_script_flye_repeat_graph_and_fastg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#297 R2 B1-B4: Samovar flags, generate.sh execution, initial/ FASTQ, 20-repeat GFA, contig2fastg evidence graph."""
+    from metametro.bench.hybrid import run_phage_hybrid_assemblies
+
+    calls: list[list[str]] = []
+    _install_fake_hybrid_tools(monkeypatch, calls)
+    gdir = _hybrid_genomes(tmp_path)
+    work = tmp_path / "work"
+    base, contigs, truth, evidence_graph = run_phage_hybrid_assemblies(
+        genomes_dir=gdir, work_dir=work, total_reads=4000, k=21
+    )
+
+    # B1: exact Samovar flags
+    samovar_calls = [c for c in calls if Path(c[0]).name == "samovar"]
+    assert len(samovar_calls) == 2
+    ont_call, ill_call = samovar_calls
+    for call, reads_dir in ((ont_call, work / "ont" / "reads"), (ill_call, work / "illumina" / "reads")):
+        assert call[1] == "generate"
+        assert call[call.index("--genome_dir") + 1]
+        assert Path(call[call.index("--output_dir") + 1]) == reads_dir
+        assert call[call.index("--total_reads") + 1] == "4000"
+        for bad in ("--output", "--technology", "--genomes", "--total-reads"):
+            assert bad not in call
+    assert ont_call[ont_call.index("--reads_generator") + 1] == "ont"
+    assert ill_call[ill_call.index("--reads_generator") + 1] == "iss"
+    assert Path(ill_call[ill_call.index("--genome_dir") + 1]) == gdir
+    # ONT genomes are staged with pinned taxid headers (CAMISIM needs a numeric taxid)
+    staged = Path(ont_call[ont_call.index("--genome_dir") + 1])
+    assert staged == work / "ont" / "genomes"
+    assert "taxid:2492962" in (staged / "T1.fna").read_text(encoding="utf-8").splitlines()[0]
+    assert (gdir / "T1.fna").read_text(encoding="utf-8").splitlines()[0] == ">T1"
+
+    # B2: generate.sh executed for both libraries, FASTQ discovered in initial/
+    bash_calls = [c for c in calls if c[0] == "bash"]
+    assert sorted(Path(c[1]) for c in bash_calls) == sorted(
+        [work / "ont" / "reads" / ".generate" / "generate.sh", work / "illumina" / "reads" / ".generate" / "generate.sh"]
+    )
+    flye_calls = [c for c in calls if Path(c[0]).name == "flye"]
+    assert len(flye_calls) == 1
+    assert Path(flye_calls[0][2]) == work / "ont" / "reads" / "initial" / "1_full_R1.fastq"
+
+    # B3: 20-repeat/graph_before_rr.gfa preferred over assembly_graph.gfa
+    assert set(base.sequences) == {"edge_1", "edge_2"}
+    assert len(base.edges) == 1
+
+    # B4: contig2fastg on final.contigs.fa with k parsed from >k21_ header, loaded as evidence graph
+    toolkit_calls = [c for c in calls if Path(c[0]).name == "megahit_toolkit"]
+    assert toolkit_calls == [["/fake/bin/megahit_toolkit", "contig2fastg", "21", str(contigs)]]
+    assert (contigs.parent / "final.contigs.fastg").is_file()
+    assert evidence_graph.metadata["graph_id"] == "phage_species_5_hybrid_megahit"
+    assert len(evidence_graph.nodes) == 2 and len(evidence_graph.edges) == 1
+    assert set(truth) == {"T1", "T3", "T4", "T5", "T7"}
+
+
+def test_hybrid_builder_falls_back_to_final_flye_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#297 R2 B3: without 20-repeat/graph_before_rr.gfa the final assembly_graph.gfa is used."""
+    from metametro.bench.hybrid import run_phage_hybrid_assemblies
+
+    calls: list[list[str]] = []
+    _install_fake_hybrid_tools(monkeypatch, calls, flye_repeat=False)
+    base, _c, _t, _g = run_phage_hybrid_assemblies(
+        genomes_dir=_hybrid_genomes(tmp_path), work_dir=tmp_path / "work", total_reads=100
+    )
+    assert set(base.sequences) == {"edge_9"}
+
+
+def test_hybrid_benchbuild_passes_evidence_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#297 R2 B4: benchbuild forwards the MEGAHIT evidence_graph into colour_and_augment_by_assembly."""
+    import metametro.contracts.cross_assembly as cx
+    import importlib
+
+    build_module = importlib.import_module("metametro.bench.build")
+
+    src = Path(build_module.__file__).read_text(encoding="utf-8")
+    hybrid_block = src[src.index('if spec.name == "phage_species_5_hybrid":\n        from metametro.bench.hybrid') :]
+    hybrid_block = hybrid_block[: hybrid_block.index("if spec.name.startswith(\"phage_species_5\"):")]
+    assert "evidence_graph=evidence_graph" in hybrid_block
+    assert "base_cfa, evidence_fa, truth_genomes, evidence_graph = run_phage_hybrid_assemblies(" in hybrid_block
+    assert hasattr(cx, "colour_and_augment_by_assembly")
+
+
+def test_cross_assembly_metrics_script_reproduces_committed_tsv(tmp_path: Path) -> None:
+    """#205 R2 B2: scripts/cross_assembly_metrics.py regenerates docs/benchmarks/cross-assembly-metrics.tsv byte for byte."""
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    out = tmp_path / "metrics.tsv"
+    done = subprocess.run(
+        [sys.executable, str(root / "scripts" / "cross_assembly_metrics.py"), "--output", str(out)],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=str(root),
+    )
+    assert done.returncode == 0, done.stderr
+    assert out.read_bytes() == (root / "docs" / "benchmarks" / "cross-assembly-metrics.tsv").read_bytes()
+    again = tmp_path / "again.tsv"
+    subprocess.run(
+        [sys.executable, str(root / "scripts" / "cross_assembly_metrics.py"), "--output", str(again)],
+        check=True,
+        cwd=str(root),
+    )
+    assert again.read_bytes() == out.read_bytes()
+    rows = out.read_text(encoding="utf-8").splitlines()
+    assert rows[1].startswith("ont_5pct_baseline\tbaseline_ont_only\t")
+    assert rows[2].startswith("ont_5pct_plus_illumina\taugmented_ont_illumina\t")
+
+
+def test_support_bin_accuracy_requires_matching_supporting_contig_genome() -> None:
+    """#205 R2 note: support_bin_accuracy checks the node genome against the supporting contig genome."""
+    s1 = "ACGTTAGCGATGCTAGGCAATCGTACGTTGCTAAGTCGATCCGATGCTAGGCAATCGTAC"
+    g2 = "CCAGTCATGCGATTCGAGCTAACGTCAGTCGATCGAATCGTAGCTGATCGATGCTAGCTA"
+    base = CfaGraph(
+        metadata={"schema_version": "1.0", "graph_id": "ont_support", "graph_type": "repeat_graph", "k": 15, "features": {"node": {}, "edge": {"orientation": "str", "overlap": "int"}}},
+        sequences={"n1": s1},
+        nodes=[{"node_id": "n1"}],
+        edges=[],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target", "orientation", "overlap"],
+    )
+    coloured = colour_and_augment_by_assembly(
+        base, {"c_same": s1}, backend="kmer_containment", params={"k": 15}
+    ).coloured
+    truth = {"g1": s1 + "ACGTACGTAC", "g2": g2}
+    same = score_cross_assembly(base, coloured, truth_genomes=truth, evidence_sequences={"c_same": s1})
+    assert same.support_bin_accuracy["high"] == pytest.approx(1.0)
+    # Same node, but the supporting contig id now names a contig from the other genome.
+    import copy
+
+    recoloured = copy.deepcopy(coloured)
+    for row in recoloured.nodes:
+        if str(row["node_id"]) == "n1":
+            assert row["evidence_contigs"] == "c_same"
+            row["evidence_contigs"] = "c_other"
+    mismatch = score_cross_assembly(base, recoloured, truth_genomes=truth, evidence_sequences={"c_other": g2})
+    bins = mismatch.support_bin_accuracy
+    assert bins, bins
+    assert "high" in bins and bins["high"] == pytest.approx(0.0)
