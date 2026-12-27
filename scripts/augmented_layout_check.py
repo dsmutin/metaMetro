@@ -15,10 +15,9 @@ base ONT graph from the augmented graph:
 Recovery is lossless when the kept node ids, sequences, and edges (source,
 target, orientation) equal those of the coloured base graph.
 
-Known limitation: on a Flye base graph, whose nodes carry the ``dp`` coverage,
-``augment_cfa`` leaves ``coverage`` empty on new evidence nodes, and CFA
-validation rejects the augmented graph. The script fills those empty values
-with ``0`` before painting and records that it did so.
+Note: since #1384, ``augment_cfa`` populates schema-valid defaults (e.g.
+``0.0`` for ``coverage: float``) on newly added evidence nodes, so
+``filled_empty_coverage`` is recorded as ``0`` on Flye base graphs.
 
 Usage (from the repository root, with minimap2 on PATH)::
 

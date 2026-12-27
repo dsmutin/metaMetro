@@ -896,8 +896,6 @@ def _default_row(header: Sequence[str], features: Mapping[str, Any]) -> dict[str
             row[col] = "0.0"
         elif dtype == "int":
             row[col] = "0"
-        elif dtype == "bool":
-            row[col] = "false"
         elif dtype == "orientation":
             row[col] = "++"
         else:

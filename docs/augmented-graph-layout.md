@@ -55,14 +55,12 @@ with the 4000-read MEGAHIT contigs and FASTG evidence graph were checked.
   linked to base nodes here). A mixed unitig would make recovery lose the ONT
   part of that unitig.
 * On the Flye graphs, whose nodes carry `coverage` from the `dp` tag,
-  `augment_cfa` leaves `coverage` empty on new evidence nodes, and CFA validation
-  rejects the augmented graph (`wrong dtype at node ev_....coverage: expected
-  float, found ''`). The script filled those values with `0` (16 and 9 nodes) to
-  continue. This is a bug outside this research task and should be fixed
-  separately.
+  `augment_cfa` populates typed defaults (`0.0` for `float` columns such as
+  `coverage`) on newly added evidence nodes (#1384), so CFA validation passes
+  directly without filling empty values (`filled_empty_coverage = 0`).
 
-Disk: the base build is 826,614 bytes and `augmented/` 849,481 bytes for
-`graph_before_rr`; 849,036 and 862,072 bytes for `assembly_graph`.
+Disk: the base build is 826,614 bytes and `augmented/` 849,513 bytes for
+`graph_before_rr`; 849,036 and 862,090 bytes for `assembly_graph`.
 
 ## Recommendation
 

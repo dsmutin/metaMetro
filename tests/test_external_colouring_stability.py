@@ -205,3 +205,72 @@ def test_cross_assembly_augment_with_typed_coverage_feature(tmp_path: Path) -> N
     assert len(ev_nodes) >= 1
     assert all(r["coverage"] == "0.0" for r in ev_nodes)
     _assert_full_roundtrip(res.augmented, tmp_path / "aug", {"assembly_source", "evidence_support"})
+
+
+@pytest.mark.mandatory
+def test_augment_cfa_typed_defaults_for_int_orientation_insert_bridge_and_evidence_graph() -> None:
+    """#1384: _default_row populates int/float/orientation on insert nodes, bridges, and evidence_graph edges."""
+    from metametro.contracts.cross_assembly import _default_row, augment_cfa
+
+    row = _default_row(
+        ["id", "f", "i", "o", "s"],
+        {"f": "float", "i": "int", "o": "orientation", "s": "str"},
+    )
+    assert row == {"id": "", "f": "0.0", "i": "0", "o": "++", "s": ""}
+
+    s1 = "ACGTTAGCGATGCTAGGCAATCGTACGTTGCTAAGTCGATCCGATGCTAGGCAATCGTAC"
+    s2 = "CCAGTCATGCGATTCGAGCTAACGTCAGTCGATCGAATCGTAGCTGATCGGCTAGCTAGC"
+    base = CfaGraph(
+        metadata={
+            "schema_version": "1.0",
+            "graph_id": "typed_base",
+            "graph_type": "debruijn",
+            "k": 11,
+            "features": {
+                "node": {"coverage": "float", "rank": "int"},
+                "edge": {"orientation": "orientation", "overlap": "int", "edge_weight": "int"},
+            },
+        },
+        sequences={"n1": s1, "n2": s2},
+        nodes=[
+            {"node_id": "n1", "coverage": "5.0", "rank": "1"},
+            {"node_id": "n2", "coverage": "6.0", "rank": "2"},
+        ],
+        edges=[],
+        node_header=["node_id", "coverage", "rank"],
+        edge_header=["edge_id", "source", "target", "orientation", "overlap", "edge_weight"],
+    )
+    ins_seq = "TTGGCCAATTGGCCAATTGGCCAATTGGCCAATTGGCCAATTGGCCAATTGGCCAATTGGCCAA"
+    ev_c1 = s1 + ins_seq + s2
+    ev_u1 = "TATATACGCGCGTATATACGCGCGTATATACGCGCGTATATACGCGCGTATATACGCGCGTATA"
+    ev_u2 = "CGCGCGTATATACGCGCGTATATACGCGCGTATATACGCGCGTATATACGCGCGTATATACGCG"
+    ev_graph = CfaGraph(
+        metadata={
+            "schema_version": "1.0",
+            "graph_id": "ev_g",
+            "graph_type": "debruijn",
+            "k": 11,
+            "features": {"node": {}, "edge": {"orientation": "str", "overlap": "int"}},
+        },
+        sequences={"u1": ev_u1, "u2": ev_u2},
+        nodes=[{"node_id": "u1"}, {"node_id": "u2"}],
+        edges=[{"edge_id": "ge1", "source": "u1", "target": "u2", "orientation": "++", "overlap": "0"}],
+        node_header=["node_id"],
+        edge_header=["edge_id", "source", "target", "orientation", "overlap"],
+    )
+    aug = augment_cfa(
+        base,
+        {"c1": ev_c1, "u1": ev_u1, "u2": ev_u2},
+        backend="kmer_containment",
+        params={"k": 15},
+        max_direct_gap=20,
+        min_unaligned=50,
+        evidence_graph=ev_graph,
+    )
+    validate_cfa(aug)
+    insert_nodes = [r for r in aug.nodes if r["node_id"].startswith("ev_insert_")]
+    bridged_edges = [e for e in aug.edges if e.get("origin") == "bridged"]
+    ev_edges = [e for e in aug.edges if e.get("origin") == "evidence"]
+    assert len(insert_nodes) == 1 and insert_nodes[0]["rank"] == "0" and insert_nodes[0]["coverage"] == "0.0"
+    assert len(bridged_edges) == 2 and all(e["edge_weight"] == "0" for e in bridged_edges)
+    assert len(ev_edges) == 1 and ev_edges[0]["edge_weight"] == "0"
