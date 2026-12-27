@@ -131,3 +131,58 @@ def test_variants_keep_gold_unchanged(tmp_path: Path) -> None:
         out, _ = _build("bubble_strain_2", tmp_path, variant)
         digests.add((out / "gold.sha256").read_text().strip())
     assert len(digests) == 1
+
+
+def test_enriched_identity_follows_the_written_sample_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, baseline = _build("bubble_strain_2", tmp_path / "base", "enriched")
+
+    monkeypatch.setattr(sample_variants, "READS_PER_PATH", sample_variants.READS_PER_PATH + 1)
+    changed_reads, reads_id = _build("bubble_strain_2", tmp_path / "reads", "enriched")
+    monkeypatch.undo()
+    assert reads_id != baseline
+    base_dir = tmp_path / "base" / "bubble_strain_2_enriched"
+    assert (changed_reads / "reads" / "conditional_samples.fastq").read_bytes() != (
+        base_dir / "reads" / "conditional_samples.fastq"
+    ).read_bytes()
+
+    original = sample_variants.path_samples
+
+    def swapped(graph: object, paths: list[list[str]]) -> list[str]:
+        swap = {"sample_0": "sample_1", "sample_1": "sample_0"}
+        return [swap.get(sample, sample) for sample in original(graph, paths)]
+
+    monkeypatch.setattr(sample_variants, "path_samples", swapped)
+    changed_samples, swapped_id = _build("bubble_strain_2", tmp_path / "swap", "enriched")
+    monkeypatch.undo()
+    assert swapped_id != baseline
+    assert (changed_samples / "cfa" / "nodes.tsv").read_bytes() != (base_dir / "cfa" / "nodes.tsv").read_bytes()
+
+
+def test_n50_enriched_covers_every_node_edge_and_separates_branches(tmp_path: Path) -> None:
+    bench, _ = _build("bubble_strain_3_n50", tmp_path, "enriched")
+    samples = _sample_ids(bench)
+
+    def table(name: str) -> tuple[list[str], list[list[str]], int]:
+        lines = (bench / "cfa" / name).read_text(encoding="utf-8").splitlines()
+        header = lines[0].split("\t")
+        return header, [line.split("\t") for line in lines[1:]], header.index("color_set")
+
+    _, nodes, node_colour = table("nodes.tsv")
+    _, edges, edge_colour = table("edges.tsv")
+    assert len(nodes) == 205 and len(edges) == 210
+    assert [row[0] for row in nodes if not (set(row[node_colour].split(",")) & samples)] == []
+    assert [row[0] for row in edges if not (set(row[edge_colour].split(",")) & samples)] == []
+
+    components: dict[str, list[list[str]]] = {}
+    for row in nodes:
+        components.setdefault(row[0][:4], []).append(row)
+    assert len(components) == 50
+    three_branch = set()
+    for name, rows in components.items():
+        branches = [row for row in rows if not row[0].endswith(("S", "T"))]
+        branch_samples = [frozenset(set(row[node_colour].split(",")) & samples) for row in branches]
+        assert all(len(item) == 1 for item in branch_samples), name
+        assert len(set(branch_samples)) == len(branch_samples), name
+        if len(branches) == 3:
+            three_branch.add(name)
+    assert three_branch == {"B021", "B022", "B023", "B024", "B025"}

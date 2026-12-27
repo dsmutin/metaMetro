@@ -5,11 +5,14 @@
   and ``bubble_reads_2`` this is the ``read_depth`` colouring of their simulated
   reads. On the hand-built ``bubble_*`` graphs, conditional samples are simulated
   from the graph sequence: every simple path through the graph is a synthetic
-  molecule, and each sample draws reads from its own subset of the molecules:
-  the paths that take one branch at the first node where paths diverge (or
-  even- or odd-numbered paths when no path diverges), so the branches of a
-  bubble get different coverage in different samples. A node or edge gets a sample colour when at least one read of that
-  sample contains its sequence (forward or reverse strand).
+  molecule. Inside each connected component the i-th path is read by
+  ``sample_<i>``, and every path gets ``READS_PER_PATH`` reads, so every node
+  and edge is covered and every branch of a two- or three-branch bubble gets
+  its own sample. A node or edge gets a sample colour when at least one read of
+  that sample was drawn from a path that traverses it. Each read is a whole
+  path, so this is the path the read came from; matching by sequence
+  containment would be ambiguous because some node sequences are reverse
+  complements of others.
 
 The reads are simulated from the graph sequences and topology only. Nothing is
 read from ``ground_truth/`` or from gold colours.
@@ -17,7 +20,6 @@ read from ``ground_truth/`` or from gold colours.
 
 from __future__ import annotations
 
-import random
 from pathlib import Path
 
 from metametro.bench.colourings import BuildContext
@@ -32,10 +34,8 @@ HAND_BUILT_BUBBLE_BENCHES = frozenset(
 )
 SYNTHETIC_BENCHES = READ_BENCHES | HAND_BUILT_BUBBLE_BENCHES
 
-# sample_a reads the first branch at the first divergence, sample_b the other.
-SAMPLE_PATH_PARITY = {"sample_a": 0, "sample_b": 1}
-READS_PER_SAMPLE = 60
-SEED = 1175
+# Reads written for every path through the graph.
+READS_PER_PATH = 4
 _COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
 
 
@@ -61,71 +61,46 @@ def _rc(sequence: str) -> str:
     return sequence.translate(_COMPLEMENT)[::-1]
 
 
-def _first_branch_groups(graph: CfaGraph, paths: list[list[str]]) -> list[int] | None:
-    """Group paths by which successor they take at the first node where paths diverge.
-
-    The grouping is done inside each connected component, so every bubble of a
-    graph made of separate bubbles is split. The successor with the lower sorted
-    index goes to group 0, the others to group 1, so the two branches of a
-    bubble are read by different samples. A component whose paths never diverge
-    gets group 0 for its even-numbered paths and group 1 for the odd-numbered
-    ones. ``None`` when no path diverges anywhere.
-    """
-    outgoing: dict[str, list[str]] = {}
-    neighbours: dict[str, set[str]] = {}
+def _component_of(graph: CfaGraph) -> dict[str, int]:
+    """Connected-component index of every node, numbered by the smallest node id in the component."""
+    neighbours: dict[str, set[str]] = {str(row["node_id"]): set() for row in graph.nodes}
     for edge in graph.edges:
         source, target = str(edge["source"]), str(edge["target"])
-        outgoing.setdefault(source, []).append(target)
-        neighbours.setdefault(source, set()).add(target)
-        neighbours.setdefault(target, set()).add(source)
-    for outgoing_list in outgoing.values():
-        outgoing_list.sort()
-
-    def component(node: str) -> frozenset[str]:
-        seen = {node}
-        stack = [node]
+        neighbours[source].add(target)
+        neighbours[target].add(source)
+    component: dict[str, int] = {}
+    index = 0
+    for start in sorted(neighbours):
+        if start in component:
+            continue
+        stack = [start]
+        component[start] = index
         while stack:
             current = stack.pop()
-            for nxt in neighbours.get(current, ()):
-                if nxt not in seen:
-                    seen.add(nxt)
+            for nxt in neighbours[current]:
+                if nxt not in component:
+                    component[nxt] = index
                     stack.append(nxt)
-        return frozenset(seen)
-
-    groups: list[int | None] = [None] * len(paths)
-    by_component: dict[frozenset[str], list[int]] = {}
-    for index, path in enumerate(paths):
-        by_component.setdefault(component(path[0]), []).append(index)
-    diverged = False
-    for members in by_component.values():
-        local = _component_groups([paths[i] for i in members], outgoing)
-        if local is None:
-            for order, i in enumerate(members):
-                groups[i] = order % 2
-        else:
-            diverged = True
-            for i, g in zip(members, local):
-                groups[i] = g
-    if not diverged:
-        return None
-    return [0 if g is None else g for g in groups]
+        index += 1
+    return component
 
 
-def _component_groups(paths: list[list[str]], outgoing: dict[str, list[str]]) -> list[int] | None:
-    depth = max(len(path) for path in paths)
-    for i in range(depth - 1):
-        choices = {path[i + 1] for path in paths if len(path) > i + 1 and len(outgoing.get(path[i], [])) > 1}
-        if len(choices) > 1:
-            groups = []
-            for path in paths:
-                if len(path) <= i + 1:
-                    groups.append(0)
-                    continue
-                order = outgoing[path[i]]
-                groups.append(0 if path[i + 1] == order[0] else 1)
-            if len(set(groups)) == 2:
-                return groups
-    return None
+def path_samples(graph: CfaGraph, paths: list[list[str]]) -> list[str]:
+    """Conditional sample of every path: ``sample_<i>`` for the i-th path of its component.
+
+    Paths are ordered as ``_paths`` returns them. Each branch path of a bubble,
+    including every branch of a three-branch bubble, therefore gets its own
+    sample, and every path gets reads.
+    """
+    component = _component_of(graph)
+    seen: dict[int, int] = {}
+    samples = []
+    for path in paths:
+        c = component[path[0]]
+        rank = seen.get(c, 0)
+        seen[c] = rank + 1
+        samples.append(f"sample_{rank}")
+    return samples
 
 
 def _paths(graph: CfaGraph, max_paths: int = 4096) -> list[list[str]]:
@@ -166,30 +141,19 @@ def simulate_conditional_reads(
 ) -> tuple[dict[str, list[str]], dict[str, list[int]]]:
     """Synthetic reads per conditional sample and the path index of each read.
 
-    Each read is a whole path molecule, forward or reverse. The path index says
-    which nodes and edges the read covers, which stays unambiguous when short
-    node sequences repeat or are reverse complements of each other.
+    Every path gets ``READS_PER_PATH`` reads, alternating forward and reverse.
+    Each read is a whole path molecule, so the path index says which nodes and
+    edges the read covers.
     """
     paths = _paths(graph)
-    molecules = [_molecule(graph, path) for path in paths]
-    branch_groups = _first_branch_groups(graph, paths)
+    samples = path_samples(graph, paths)
     reads: dict[str, list[str]] = {}
     origins: dict[str, list[int]] = {}
-    for sample, parity in sorted(SAMPLE_PATH_PARITY.items()):
-        rng = random.Random(SEED + parity)
-        if branch_groups is not None:
-            chosen = [i for i, g in enumerate(branch_groups) if g == parity] or list(range(len(molecules)))
-        else:
-            chosen = [i for i in range(len(molecules)) if i % 2 == parity] or list(range(len(molecules)))
-        sample_reads = []
-        sample_origins = []
-        for _ in range(READS_PER_SAMPLE):
-            index = rng.choice(chosen)
-            molecule = molecules[index]
-            sample_reads.append(molecule if rng.random() < 0.5 else _rc(molecule))
-            sample_origins.append(index)
-        reads[sample] = sample_reads
-        origins[sample] = sample_origins
+    for index, (path, sample) in enumerate(zip(paths, samples)):
+        molecule = _molecule(graph, path)
+        for n in range(READS_PER_PATH):
+            reads.setdefault(sample, []).append(molecule if n % 2 == 0 else _rc(molecule))
+            origins.setdefault(sample, []).append(index)
     return reads, origins
 
 
@@ -215,7 +179,7 @@ def paint_conditional_samples(graph: CfaGraph, outdir: Path) -> CfaGraph:
         for index in sample_origins:
             path = paths[index]
             covered[sample].update(path)
-            covered_edges[sample].update(zip(path, path[1:]))
+            covered_edges[sample].update((a, b) for a in path for b in path if a != b)
     node_values = {
         str(row["node_id"]): [s for s in sorted(reads) if str(row["node_id"]) in covered[s]] for row in graph.nodes
     }

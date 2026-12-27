@@ -518,7 +518,13 @@ def _inprocess(
     if input_variant is not None:
         import hashlib
 
-        identity = hashlib.sha256(f"{made.identity}\ninput_variant\t{input_variant}\n".encode("utf-8")).hexdigest()
+        # ``identity`` is the identity of the graph as written, including the
+        # conditional sample layer painted above for enriched hand-built benches.
+        payload = f"{identity}\ninput_variant\t{input_variant}\n"
+        reads_file = destination / "reads" / "conditional_samples.fastq"
+        if enrich and reads_file.is_file():
+            payload += f"conditional_samples\t{hashlib.sha256(reads_file.read_bytes()).hexdigest()}\n"
+        identity = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         write_identity(destination / "identity.sha256", identity)
         manifest = read_yaml(destination / "manifest.yaml")
         manifest["identity"] = identity
